@@ -6,6 +6,55 @@ The version is bumped in `MLXServer/MLXServer.xcodeproj` (`MARKETING_VERSION`) a
 tagged in git (`vX.Y.Z`); each tag has a matching GitHub release with the built
 app attached.
 
+## [Unreleased]
+
+### Added
+
+- **MLX pre-flight memory warning + load-fit hard block.** When the selected
+  model's weights are close to the Mac's total RAM (> 75%), the Model section
+  warns before Start that Metal may fail to load it with "Insufficient Memory".
+  On the MLX backend, weights above ~90% of total RAM are now hard-blocked at
+  Start (the failure mode hit when a 35 GB Qwen4 4-bit build is started on a
+  36 GB Mac — `mx.eval` OOMs at load and every request 404s); the block points
+  at a smaller quant. oMLX is exempt (SSD n-gram offload + its own memory
+  guard). Mirrors the existing concurrent-requests safety block.
+- **Qwen4 support — 32 new models (84 total), on both backends.** Added the full
+  `mlx-community` Qwen4-35B-A3B set (3/4/6/8-bit, text-only conversions, the oQ
+  mixed-precision builds with MTP, Uncensored v2, and the Huihui abliterated oQ
+  builds) plus 10 verified third-party uncensored/abliterated Qwen4 converts
+  (AtomicChat AD 4/3/2-bit, nokeepai Unbound, hletrd, alexcovo OBLITERATED,
+  Studio-Research-M1, Chungulus, Shiftedx, benthecarman). All are 35B MoE (3B active) + 20B n-gram
+  embedding with native 1M context and toggleable thinking.
+  - **MLX backend:** no released mlx-lm ships `qwen4_moe` yet (upstream PR
+    ml-explore/mlx-lm#2140 is open), so the app and `start_server.sh` launch Qwen4
+    through the new vendored [`mlx_qwen4/`](mlx_qwen4/README.md) registration —
+    the same in-memory hand-off as OptiQ, bundled as an app resource. Nothing in
+    site-packages is modified; a future mlx-lm release with native support takes
+    precedence. Verified end-to-end (chat, thinking on/off, tool-call round-trips).
+  - **oMLX backend:** requires oMLX ≥ 0.8.5 (Qwen4 support landed there); models
+    are discovered from the shared HuggingFace cache. Verified end-to-end.
+  - The oQ-e/affine8 builds and three third-party converts ship a remote-code
+    tokenizer: new `requiresTrustRemoteCode` profile flag / `TRUST_REMOTE_CODE_MODELS`
+    pass `--trust-remote-code` automatically; `tiktoken` added to both installers.
+  - New `requiresQwen4` profile flag / `QWEN4_MODELS` list select the registration
+    launch path. Known limitation: prompt-cache reuse is unavailable for Qwen4 on
+    the MLX backend (hybrid linear-attention state can't be trimmed).
+
+### Fixed
+
+- **OpenCode config check misread other providers' ports.** The "points at port
+  X, not Y" check scanned the whole config file for the first local URL, so a
+  user's own provider on another local port (e.g. an OAuth proxy on 8865) made
+  the check report a permanent mismatch — "Update" rewrote the app's `mlx`
+  entry correctly but the warning never cleared, and auto-sync stayed skipped.
+  The check now inspects only the app's own `mlx` provider entry (v1 `provider`
+  and v2 `providers` shapes), keeping the whole-file scan as a fallback for
+  hand-written or unparseable (commented JSONC) configs.
+- **`start_server.sh` thinking list entries.** Six `THINKING_MODELS` entries had
+  trailing commas inside the bash array strings (SmolLM3, Apertus, Ornith,
+  GLM-4.7-Flash and its two reduced-refusal variants), so the `enable_thinking`
+  flag was silently never passed for them. Removed the commas.
+
 ## [1.34.2] — 2026-11-27
 
 ### Added

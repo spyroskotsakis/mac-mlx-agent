@@ -39,7 +39,7 @@ case "$BACKEND" in
 esac
 
 # The server ships the same models as the menu-bar app (MLXServer/) and the
-# `./setup.sh` picker — 36 total. Pass any of their ids to `./start_server.sh <id>`.
+# `./setup.sh` picker — 84 total. Pass any of their ids to `./start_server.sh <id>`.
 # The server reads each model's own max context from its config, so no context
 # flag is needed here. Only the client needs a matching value (OpenCode's
 # `limit.context`) — setup.sh (--context, default 32768) / the app's Context
@@ -114,7 +114,8 @@ TOP_K="${TOP_K:-20}"
 # reasoning tokens per turn (slower + more KV cache), so it stays off.
 ENABLE_THINKING="${ENABLE_THINKING:-false}"
 
-# Models whose chat template accepts `enable_thinking` (the Qwen3 family).
+# Models whose chat template accepts `enable_thinking` (the Qwen3 family, Qwen4,
+# and the other thinking models listed here).
 THINKING_MODELS=(
   "mlx-community/Qwen3.5-35B-A3B-4bit"
   "mlx-community/Qwen3.6-35B-A3B-4bit"
@@ -139,12 +140,44 @@ THINKING_MODELS=(
   "sahilchachra/Qwensploit-V2-9B-MXFP8"
   "UraionLabs/Uraion-Cyber-V1.0-MLX-oQ4e"
   "TheCluster/Qwen3.5-2B-Uncensored-HauhauCS-Aggressive-MLX-bf16"
-  "mlx-community/SmolLM3-3B-abliterated-bf16",
-  "mlx-community/Apertus-8B-Instruct-2509-bf16",
-  "ornith-ai/Ornith-1.5-35B-A3B-MLX-4bit",
-  "mlx-community/GLM-4.7-Flash-4bit",
-  "mlx-community/glm-4.7-flash-abliterated-8bit",
+  "mlx-community/SmolLM3-3B-abliterated-bf16"
+  "mlx-community/Apertus-8B-Instruct-2509-bf16"
+  "ornith-ai/Ornith-1.5-35B-A3B-MLX-4bit"
+  "mlx-community/GLM-4.7-Flash-4bit"
+  "mlx-community/glm-4.7-flash-abliterated-8bit"
   "mlx-community/GLM-4.7-Flash-Derestricted-8bit-gs32"
+  "mlx-community/Qwen4-35B-A3B-4bit"
+  "mlx-community/Qwen4-35B-A3B-4bit-text"
+  "mlx-community/Qwen4-35B-A3B-8bit"
+  "mlx-community/Qwen4-35B-A3B-6bit"
+  "mlx-community/Qwen4-35B-A3B-6bit-text"
+  "mlx-community/Qwen4-35B-A3B-3bit"
+  "mlx-community/Qwen4-35B-A3B-3bit-text"
+  "mlx-community/Qwen4-35B-A3B-oQ4e-mtp"
+  "mlx-community/Qwen4-35B-A3B-oQ6e-mtp"
+  "mlx-community/Qwen4-35B-A3B-oQ8e-mtp"
+  "mlx-community/Qwen4-35B-A3B-oQ3e-mtp"
+  "mlx-community/Qwen4-35B-A3B-oQ5e-mtp"
+  "mlx-community/Qwen4-35B-A3B-oQ2.5e-mtp"
+  "mlx-community/Qwen4-35B-A3B-oQ4h"
+  "mlx-community/Qwen4-35B-A3B-oQ4h-mtp"
+  "mlx-community/Qwen4-35B-A3B-oQ8h"
+  "mlx-community/Qwen4-35B-A3B-oQ8h-mtp"
+  "mlx-community/Qwen4-35B-A3B-affine8-mtp"
+  "mlx-community/Qwen4-35B-A3B-Uncensored-v2-MLX-8bit"
+  "mlx-community/Huihui-Qwen4-35B-A3B-abliterated-oQ3e-mtp"
+  "mlx-community/Huihui-Qwen4-35B-A3B-abliterated-oQ6e-mtp"
+  "mlx-community/Huihui-Qwen4-35B-A3B-abliterated-oQ8e-mtp"
+  "AtomicChat/Qwen4-35B-A3B-Uncensored-MLX-AD-4bit"
+  "AtomicChat/Qwen4-35B-A3B-Uncensored-MLX-AD-3bit"
+  "AtomicChat/Qwen4-35B-A3B-Uncensored-MLX-AD-2bit"
+  "nokeepai/Qwen4-35B-A3B-Unbound-MLX-4bit"
+  "hletrd/Qwen4-35B-A3B-Uncensored-MLX-8bit"
+  "alexcovo/Qwen4-35B-A3B-OBLITERATED-MLX-4bit-text"
+  "Studio-Research-M1/Qwen4-35B-A3B-Abliterated-oQ4e-FP16-MTP-MLX"
+  "Chungulus/Qwen4-35B-A3B-Uncensored-MLX-4bit"
+  "Shiftedx/Qwen4-35B-A3B-MLX-4bit-Abliterated"
+  "benthecarman/Qwen4-35B-A3B-uncensored-MLX-4bit"
 )
 
 supports_thinking() {
@@ -221,6 +254,84 @@ OPTIQ_MODELS=(
 uses_optiq() {
   local m
   for m in "${OPTIQ_MODELS[@]}"; do
+    if [[ "$m" == "$MODEL" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Qwen4 (model_type qwen4_moe) checkpoints. No released mlx-lm ships that
+# architecture yet (upstream PR ml-explore/mlx-lm#2140 is still open), so on the
+# MLX backend these launch through the vendored registration in mlx_qwen4/ —
+# the same hand-off as OptiQ: register first, then mlx_lm.server.main(). oMLX
+# (>= 0.8.5) runs them natively. Keep in sync with `requiresQwen4` in
+# MLXServer/MLXServer/ServerController.swift.
+QWEN4_MODELS=(
+  "mlx-community/Qwen4-35B-A3B-4bit"
+  "mlx-community/Qwen4-35B-A3B-4bit-text"
+  "mlx-community/Qwen4-35B-A3B-8bit"
+  "mlx-community/Qwen4-35B-A3B-6bit"
+  "mlx-community/Qwen4-35B-A3B-6bit-text"
+  "mlx-community/Qwen4-35B-A3B-3bit"
+  "mlx-community/Qwen4-35B-A3B-3bit-text"
+  "mlx-community/Qwen4-35B-A3B-oQ4e-mtp"
+  "mlx-community/Qwen4-35B-A3B-oQ6e-mtp"
+  "mlx-community/Qwen4-35B-A3B-oQ8e-mtp"
+  "mlx-community/Qwen4-35B-A3B-oQ3e-mtp"
+  "mlx-community/Qwen4-35B-A3B-oQ5e-mtp"
+  "mlx-community/Qwen4-35B-A3B-oQ2.5e-mtp"
+  "mlx-community/Qwen4-35B-A3B-oQ4h"
+  "mlx-community/Qwen4-35B-A3B-oQ4h-mtp"
+  "mlx-community/Qwen4-35B-A3B-oQ8h"
+  "mlx-community/Qwen4-35B-A3B-oQ8h-mtp"
+  "mlx-community/Qwen4-35B-A3B-affine8-mtp"
+  "mlx-community/Qwen4-35B-A3B-Uncensored-v2-MLX-8bit"
+  "mlx-community/Huihui-Qwen4-35B-A3B-abliterated-oQ3e-mtp"
+  "mlx-community/Huihui-Qwen4-35B-A3B-abliterated-oQ6e-mtp"
+  "mlx-community/Huihui-Qwen4-35B-A3B-abliterated-oQ8e-mtp"
+  "AtomicChat/Qwen4-35B-A3B-Uncensored-MLX-AD-4bit"
+  "AtomicChat/Qwen4-35B-A3B-Uncensored-MLX-AD-3bit"
+  "AtomicChat/Qwen4-35B-A3B-Uncensored-MLX-AD-2bit"
+  "nokeepai/Qwen4-35B-A3B-Unbound-MLX-4bit"
+  "hletrd/Qwen4-35B-A3B-Uncensored-MLX-8bit"
+  "alexcovo/Qwen4-35B-A3B-OBLITERATED-MLX-4bit-text"
+  "Studio-Research-M1/Qwen4-35B-A3B-Abliterated-oQ4e-FP16-MTP-MLX"
+  "Chungulus/Qwen4-35B-A3B-Uncensored-MLX-4bit"
+  "Shiftedx/Qwen4-35B-A3B-MLX-4bit-Abliterated"
+  "benthecarman/Qwen4-35B-A3B-uncensored-MLX-4bit"
+)
+
+uses_qwen4() {
+  local m
+  for m in "${QWEN4_MODELS[@]}"; do
+    if [[ "$m" == "$MODEL" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Repos that ship a custom remote-code tokenizer (auto_map in
+# tokenizer_config.json — the Qwen4 oQ-e/affine8 builds and some third-party
+# converts). mlx_lm.server refuses to load them without --trust-remote-code,
+# and the tokenizer needs the `tiktoken` package. Keep in sync with
+# `requiresTrustRemoteCode` in MLXServer/MLXServer/ServerController.swift.
+TRUST_REMOTE_CODE_MODELS=(
+  "mlx-community/Qwen4-35B-A3B-oQ3e-mtp"
+  "mlx-community/Qwen4-35B-A3B-oQ4e-mtp"
+  "mlx-community/Qwen4-35B-A3B-oQ5e-mtp"
+  "mlx-community/Qwen4-35B-A3B-oQ6e-mtp"
+  "mlx-community/Qwen4-35B-A3B-oQ8e-mtp"
+  "mlx-community/Qwen4-35B-A3B-affine8-mtp"
+  "Chungulus/Qwen4-35B-A3B-Uncensored-MLX-4bit"
+  "Shiftedx/Qwen4-35B-A3B-MLX-4bit-Abliterated"
+  "benthecarman/Qwen4-35B-A3B-uncensored-MLX-4bit"
+)
+
+uses_trust_remote_code() {
+  local m
+  for m in "${TRUST_REMOTE_CODE_MODELS[@]}"; do
     if [[ "$m" == "$MODEL" ]]; then
       return 0
     fi
@@ -340,6 +451,9 @@ fi
 if supports_thinking; then
   ARGS+=(--chat-template-args "{\"enable_thinking\":${ENABLE_THINKING}}")
 fi
+if uses_trust_remote_code; then
+  ARGS+=(--trust-remote-code)
+fi
 if uses_mistral_lenient_template; then
   ARGS+=(--chat-template "$LENIENT_MISTRAL_TEMPLATE")
 fi
@@ -363,6 +477,16 @@ if [[ "$BACKEND" != "mlx" ]]; then
     BACKEND="omlx"
   fi
   mkdir -p "$HOME/.config/mac-mlx-agent/omlx/models"
+  # Qwen4 (qwen4_moe) support landed in oMLX 0.8.5; older versions can't load it.
+  if uses_qwen4; then
+    OMLX_VER="$("$OMLX_BIN" --version 2>/dev/null | awk '{print $NF}' | sed 's/[^0-9.].*//')"
+    if [[ -n "$OMLX_VER" && "$(printf '%s\n' "0.8.5" "$OMLX_VER" | sort -V | head -n1)" != "0.8.5" ]]; then
+      echo "Qwen4 needs oMLX 0.8.5 or newer (installed: $OMLX_VER)." >&2
+      echo "Upgrade: brew install jundot/omlx/omlx, or the DMG from https://github.com/jundot/omlx/releases" >&2
+      echo "(The MLX backend serves Qwen4 without oMLX: ./start_server.sh \"$MODEL\")" >&2
+      exit 1
+    fi
+  fi
   exec env OMLX_BASE_PATH="$HOME/.config/mac-mlx-agent/omlx" \
     OMLX_API_KEY="sk-omlx-cli" \
     "$OMLX_BIN" serve --host 127.0.0.1 --port "$OMLX_PORT" \
@@ -377,6 +501,14 @@ if uses_optiq; then
   MLX_SERVER_BIN="$(command -v mlx_lm.server)"
   MLX_PYTHON="$(head -1 "$MLX_SERVER_BIN" 2>/dev/null | sed 's/^#!//' | tr -d '[:space:]')"
   exec "${MLX_PYTHON:-python3}" -c "import optiq; from mlx_lm.server import main; main()" "${ARGS[@]}"
+elif uses_qwen4; then
+  # Same hand-off as OptiQ, registering the vendored Qwen4 architecture from
+  # mlx_qwen4/ (repo root) in memory before the server starts. Nothing in
+  # site-packages is modified; a future mlx-lm release with native qwen4_moe
+  # support takes precedence automatically.
+  MLX_SERVER_BIN="$(command -v mlx_lm.server)"
+  MLX_PYTHON="$(head -1 "$MLX_SERVER_BIN" 2>/dev/null | sed 's/^#!//' | tr -d '[:space:]')"
+  exec "${MLX_PYTHON:-python3}" -c "import sys; sys.path.insert(0, '$SCRIPT_DIR'); from mlx_qwen4 import register; register(); from mlx_lm.server import main; main()" "${ARGS[@]}"
 else
   exec mlx_lm.server "${ARGS[@]}"
 fi

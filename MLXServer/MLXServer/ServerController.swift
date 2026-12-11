@@ -89,17 +89,32 @@ struct ModelProfile: Hashable {
     /// `python -c "import optiq; from mlx_lm.server import main; main()"` instead
     /// of the `mlx_lm.server` console script directly.
     let requiresOptiQ: Bool
+    /// True for Qwen4 (`model_type: qwen4_moe`) checkpoints. No released mlx-lm
+    /// ships that architecture (upstream PR #2140 is still open), so these are
+    /// launched via `python -c "…mlx_qwen4.register(); from mlx_lm.server import
+    /// main; main()"` — the same registration hand-off as OptiQ, using the
+    /// vendored `mlx_qwen4/` package bundled as an app resource. oMLX (≥ 0.8.5)
+    /// runs them natively and ignores this flag.
+    let requiresQwen4: Bool
+    /// True when the repo ships a custom remote-code tokenizer (`auto_map` in
+    /// tokenizer_config.json — the Qwen4 oQ-e builds and some third-party
+    /// converts). `mlx_lm.server` refuses to load it without `--trust-remote-code`.
+    let requiresTrustRemoteCode: Bool
 
     init(maxContext: Int,
          thinking: ThinkingMode,
          weightGB: Double,
          rotatingKVCache: Bool = false,
-         requiresOptiQ: Bool = false) {
+         requiresOptiQ: Bool = false,
+         requiresQwen4: Bool = false,
+         requiresTrustRemoteCode: Bool = false) {
         self.maxContext = maxContext
         self.thinking = thinking
         self.weightGB = weightGB
         self.rotatingKVCache = rotatingKVCache
         self.requiresOptiQ = requiresOptiQ
+        self.requiresQwen4 = requiresQwen4
+        self.requiresTrustRemoteCode = requiresTrustRemoteCode
     }
 }
 
@@ -323,6 +338,120 @@ final class ServerController: ObservableObject {
                     params: "2B",
                     summary: "Community Qwen3.8-2B distill (oQe 4-bit) — tiny reasoning/chat; agent tool calling not validated.",
                     highlights: ["Chat", "Distill", "Tiny", "262K ctx"]),
+        // --- Qwen4 (qwen4_moe) — needs the vendored mlx_qwen4 registration on the
+        // MLX backend (no released mlx-lm ships it yet); oMLX ≥ 0.8.5 runs it
+        // natively. All are 35B MoE (3B active) + 20B n-gram embedding, native 1M
+        // context, toggleable thinking (defaults ON — the app passes
+        // enable_thinking=false). The oQ-e/affine8 builds ship a remote-code
+        // tokenizer and additionally need --trust-remote-code.
+        ModelOption(repoID: "mlx-community/Qwen4-35B-A3B-4bit",
+                    displayName: "Qwen4-35B-A3B (4-bit)",
+                    profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 32.15, requiresQwen4: true),
+                    params: "35B (3B active)",
+                    summary: "Qwen4 flagship MoE (35B total, 3B active + 20B n-gram) — long-horizon agentic coding and reasoning with native 1M context.",
+                    highlights: ["Agent", "MoE 3B active", "1M ctx"]),
+        ModelOption(repoID: "mlx-community/Qwen4-35B-A3B-4bit-text",
+                    displayName: "Qwen4-35B-A3B (4-bit, text-only)",
+                    profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 31.26, requiresQwen4: true),
+                    params: "35B (3B active)",
+                    summary: "Text-only Qwen4 conversion (vision weights stripped) — the same agentic flagship, slightly smaller on disk and in RAM.",
+                    highlights: ["Agent", "Text-only", "MoE 3B active", "1M ctx"]),
+        ModelOption(repoID: "mlx-community/Qwen4-35B-A3B-8bit",
+                    displayName: "Qwen4-35B-A3B (8-bit)",
+                    profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 59.88, requiresQwen4: true),
+                    params: "35B (3B active)",
+                    summary: "Qwen4 flagship MoE in 8-bit — the highest-quality standard quant; needs a large-RAM Mac (~60 GB weights).",
+                    highlights: ["Agent", "8-bit", "MoE 3B active", "1M ctx"]),
+        ModelOption(repoID: "mlx-community/Qwen4-35B-A3B-6bit",
+                    displayName: "Qwen4-35B-A3B (6-bit)",
+                    profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 46.03, requiresQwen4: true),
+                    params: "35B (3B active)",
+                    summary: "Qwen4 flagship MoE in 6-bit — quality/RAM middle ground between the 4-bit and 8-bit builds.",
+                    highlights: ["Agent", "6-bit", "MoE 3B active", "1M ctx"]),
+        ModelOption(repoID: "mlx-community/Qwen4-35B-A3B-6bit-text",
+                    displayName: "Qwen4-35B-A3B (6-bit, text-only)",
+                    profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 45.14, requiresQwen4: true),
+                    params: "35B (3B active)",
+                    summary: "Text-only Qwen4 in 6-bit (vision weights stripped) — quality/RAM middle ground.",
+                    highlights: ["Agent", "Text-only", "6-bit", "1M ctx"]),
+        ModelOption(repoID: "mlx-community/Qwen4-35B-A3B-3bit",
+                    displayName: "Qwen4-35B-A3B (3-bit)",
+                    profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 25.22, requiresQwen4: true),
+                    params: "35B (3B active)",
+                    summary: "Qwen4 flagship MoE in 3-bit — the smallest standard quant; fits more Macs at some quality cost.",
+                    highlights: ["Agent", "3-bit", "MoE 3B active", "1M ctx"]),
+        ModelOption(repoID: "mlx-community/Qwen4-35B-A3B-3bit-text",
+                    displayName: "Qwen4-35B-A3B (3-bit, text-only)",
+                    profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 24.32, requiresQwen4: true),
+                    params: "35B (3B active)",
+                    summary: "Text-only Qwen4 in 3-bit — the smallest Qwen4 build; fits more Macs at some quality cost.",
+                    highlights: ["Agent", "Text-only", "3-bit", "1M ctx"]),
+        ModelOption(repoID: "mlx-community/Qwen4-35B-A3B-oQ4e-mtp",
+                    displayName: "Qwen4-35B-A3B oQ4e MTP",
+                    profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 35.22, requiresQwen4: true, requiresTrustRemoteCode: true),
+                    params: "35B (3B active)",
+                    summary: "oMLX oQ4e mixed-precision Qwen4 with MTP head — the flagship oMLX build; needs --trust-remote-code (custom tokenizer).",
+                    highlights: ["Agent", "oQ4e", "MTP", "1M ctx"]),
+        ModelOption(repoID: "mlx-community/Qwen4-35B-A3B-oQ6e-mtp",
+                    displayName: "Qwen4-35B-A3B oQ6e MTP",
+                    profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 48.72, requiresQwen4: true, requiresTrustRemoteCode: true),
+                    params: "35B (3B active)",
+                    summary: "oMLX oQ6e mixed-precision Qwen4 with MTP head — higher quality than oQ4e; needs --trust-remote-code.",
+                    highlights: ["Agent", "oQ6e", "MTP", "1M ctx"]),
+        ModelOption(repoID: "mlx-community/Qwen4-35B-A3B-oQ8e-mtp",
+                    displayName: "Qwen4-35B-A3B oQ8e MTP",
+                    profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 62.05, requiresQwen4: true, requiresTrustRemoteCode: true),
+                    params: "35B (3B active)",
+                    summary: "oMLX oQ8e mixed-precision Qwen4 with MTP head — near-8-bit quality; needs --trust-remote-code.",
+                    highlights: ["Agent", "oQ8e", "MTP", "1M ctx"]),
+        ModelOption(repoID: "mlx-community/Qwen4-35B-A3B-oQ3e-mtp",
+                    displayName: "Qwen4-35B-A3B oQ3e MTP",
+                    profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 30.86, requiresQwen4: true, requiresTrustRemoteCode: true),
+                    params: "35B (3B active)",
+                    summary: "oMLX oQ3e mixed-precision Qwen4 with MTP head — compact oQ build; needs --trust-remote-code.",
+                    highlights: ["Agent", "oQ3e", "MTP", "1M ctx"]),
+        ModelOption(repoID: "mlx-community/Qwen4-35B-A3B-oQ5e-mtp",
+                    displayName: "Qwen4-35B-A3B oQ5e MTP",
+                    profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 41.86, requiresQwen4: true, requiresTrustRemoteCode: true),
+                    params: "35B (3B active)",
+                    summary: "oMLX oQ5e mixed-precision Qwen4 with MTP head — mid-tier oQ build; needs --trust-remote-code.",
+                    highlights: ["Agent", "oQ5e", "MTP", "1M ctx"]),
+        ModelOption(repoID: "mlx-community/Qwen4-35B-A3B-oQ2.5e-mtp",
+                    displayName: "Qwen4-35B-A3B oQ2.5e MTP",
+                    profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 27.83, requiresQwen4: true),
+                    params: "35B (3B active)",
+                    summary: "oMLX oQ2.5e mixed-precision Qwen4 with MTP head — the smallest oQ build, with the plain (no remote code) tokenizer.",
+                    highlights: ["Agent", "oQ2.5e", "MTP", "1M ctx"]),
+        ModelOption(repoID: "mlx-community/Qwen4-35B-A3B-oQ4h",
+                    displayName: "Qwen4-35B-A3B oQ4h",
+                    profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 34.67, requiresQwen4: true),
+                    params: "35B (3B active)",
+                    summary: "oMLX oQ4h Qwen4 — 8-bit hyper-connection projections for the fused kernel; plain tokenizer, no MTP head.",
+                    highlights: ["Agent", "oQ4h", "1M ctx"]),
+        ModelOption(repoID: "mlx-community/Qwen4-35B-A3B-oQ4h-mtp",
+                    displayName: "Qwen4-35B-A3B oQ4h MTP",
+                    profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 35.18, requiresQwen4: true),
+                    params: "35B (3B active)",
+                    summary: "oMLX oQ4h Qwen4 with MTP head — 8-bit hyper-connection projections for the fused kernel; plain tokenizer.",
+                    highlights: ["Agent", "oQ4h", "MTP", "1M ctx"]),
+        ModelOption(repoID: "mlx-community/Qwen4-35B-A3B-oQ8h",
+                    displayName: "Qwen4-35B-A3B oQ8h",
+                    profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 60.14, requiresQwen4: true),
+                    params: "35B (3B active)",
+                    summary: "oMLX oQ8h Qwen4 — high-quality oQ build with 8-bit hyper-connection projections; plain tokenizer.",
+                    highlights: ["Agent", "oQ8h", "1M ctx"]),
+        ModelOption(repoID: "mlx-community/Qwen4-35B-A3B-oQ8h-mtp",
+                    displayName: "Qwen4-35B-A3B oQ8h MTP",
+                    profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 61.05, requiresQwen4: true),
+                    params: "35B (3B active)",
+                    summary: "oMLX oQ8h Qwen4 with MTP head — high-quality oQ build; plain tokenizer.",
+                    highlights: ["Agent", "oQ8h", "MTP", "1M ctx"]),
+        ModelOption(repoID: "mlx-community/Qwen4-35B-A3B-affine8-mtp",
+                    displayName: "Qwen4-35B-A3B affine8 MTP",
+                    profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 60.8, requiresQwen4: true, requiresTrustRemoteCode: true),
+                    params: "35B (3B active)",
+                    summary: "Uniform affine 8-bit Qwen4 with MTP head (full text + vision + MTP payload) — needs --trust-remote-code.",
+                    highlights: ["Agent", "Affine 8-bit", "MTP", "1M ctx"]),
         ModelOption(repoID: "mlx-community/Devstral-Small-2-24B-Instruct-2512-4bit",
                     displayName: "Devstral Small 2 24B Instruct (4-bit)",
                     profile: ModelProfile(maxContext: 393_216, thinking: .none, weightGB: 15.10),
@@ -559,6 +688,91 @@ final class ServerController: ObservableObject {
                     params: "3B",
                     summary: "General-purpose abliterated SmolLM3-3B in BF16.",
                     highlights: ["Uncensored", "BF16", "64K ctx"]),
+        // --- Qwen4 — Reduced-refusal / Uncensored — Experimental ---
+        ModelOption(repoID: "mlx-community/Qwen4-35B-A3B-Uncensored-v2-MLX-8bit",
+                    displayName: "Qwen4-35B-A3B Uncensored v2 (8-bit)",
+                    profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 61.6, requiresQwen4: true),
+                    params: "35B (3B active)",
+                    summary: "Reduced-refusal Qwen4-35B-A3B (Uncensored v2) in 8-bit with MTP head — experimental.",
+                    highlights: ["Uncensored", "8-bit", "MTP", "1M ctx"]),
+        ModelOption(repoID: "mlx-community/Huihui-Qwen4-35B-A3B-abliterated-oQ3e-mtp",
+                    displayName: "Huihui Qwen4-35B-A3B Abliterated oQ3e MTP",
+                    profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 30.86, requiresQwen4: true),
+                    params: "35B (3B active)",
+                    summary: "Reduced-refusal Qwen4-35B-A3B (huihui-ai abliterated) in oQ3e with MTP head — experimental.",
+                    highlights: ["Uncensored", "Abliterated", "oQ3e", "1M ctx"]),
+        ModelOption(repoID: "mlx-community/Huihui-Qwen4-35B-A3B-abliterated-oQ6e-mtp",
+                    displayName: "Huihui Qwen4-35B-A3B Abliterated oQ6e MTP",
+                    profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 48.72, requiresQwen4: true),
+                    params: "35B (3B active)",
+                    summary: "Reduced-refusal Qwen4-35B-A3B (huihui-ai abliterated) in oQ6e with MTP head — experimental.",
+                    highlights: ["Uncensored", "Abliterated", "oQ6e", "1M ctx"]),
+        ModelOption(repoID: "mlx-community/Huihui-Qwen4-35B-A3B-abliterated-oQ8e-mtp",
+                    displayName: "Huihui Qwen4-35B-A3B Abliterated oQ8e MTP",
+                    profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 62.05, requiresQwen4: true),
+                    params: "35B (3B active)",
+                    summary: "Reduced-refusal Qwen4-35B-A3B (huihui-ai abliterated) in oQ8e with MTP head — experimental.",
+                    highlights: ["Uncensored", "Abliterated", "oQ8e", "1M ctx"]),
+        ModelOption(repoID: "AtomicChat/Qwen4-35B-A3B-Uncensored-MLX-AD-4bit",
+                    displayName: "Qwen4-35B-A3B Uncensored AD (4-bit)",
+                    profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 35.55, requiresQwen4: true),
+                    params: "35B (3B active)",
+                    summary: "Reduced-refusal Qwen4-35B-A3B (AtomicChat abliterated) in 4-bit — experimental.",
+                    highlights: ["Uncensored", "Abliterated", "4-bit", "1M ctx"]),
+        ModelOption(repoID: "AtomicChat/Qwen4-35B-A3B-Uncensored-MLX-AD-3bit",
+                    displayName: "Qwen4-35B-A3B Uncensored AD (3-bit)",
+                    profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 26.95, requiresQwen4: true),
+                    params: "35B (3B active)",
+                    summary: "Reduced-refusal Qwen4-35B-A3B (AtomicChat abliterated) in 3-bit — experimental; higher quality than 2-bit, tight on 36 GB Macs.",
+                    highlights: ["Uncensored", "Abliterated", "3-bit", "1M ctx"]),
+        ModelOption(repoID: "AtomicChat/Qwen4-35B-A3B-Uncensored-MLX-AD-2bit",
+                    displayName: "Qwen4-35B-A3B Uncensored AD (2-bit)",
+                    profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 20.36, requiresQwen4: true),
+                    params: "35B (3B active)",
+                    summary: "Reduced-refusal Qwen4-35B-A3B (AtomicChat abliterated) in 2-bit — experimental; the AD build that fits 36 GB Macs.",
+                    highlights: ["Uncensored", "Abliterated", "2-bit", "1M ctx"]),
+        ModelOption(repoID: "nokeepai/Qwen4-35B-A3B-Unbound-MLX-4bit",
+                    displayName: "Qwen4-35B-A3B Unbound (4-bit)",
+                    profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 32.65, requiresQwen4: true),
+                    params: "35B (3B active)",
+                    summary: "Reduced-refusal Qwen4-35B-A3B (nokeepai Unbound) in 4-bit — experimental.",
+                    highlights: ["Uncensored", "Abliterated", "4-bit", "1M ctx"]),
+        ModelOption(repoID: "hletrd/Qwen4-35B-A3B-Uncensored-MLX-8bit",
+                    displayName: "Qwen4-35B-A3B Uncensored (8-bit)",
+                    profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 60.26, requiresQwen4: true),
+                    params: "35B (3B active)",
+                    summary: "Reduced-refusal Qwen4-35B-A3B (hletrd abliterated) in 8-bit — experimental.",
+                    highlights: ["Uncensored", "Abliterated", "8-bit", "1M ctx"]),
+        ModelOption(repoID: "alexcovo/Qwen4-35B-A3B-OBLITERATED-MLX-4bit-text",
+                    displayName: "Qwen4-35B-A3B OBLITERATED (4-bit, text-only)",
+                    profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 31.26, requiresQwen4: true),
+                    params: "35B (3B active)",
+                    summary: "Reduced-refusal Qwen4-35B-A3B (OBLITERATUS, text-only conversion) in 4-bit — experimental.",
+                    highlights: ["Uncensored", "Obliterated", "Text-only", "1M ctx"]),
+        ModelOption(repoID: "Studio-Research-M1/Qwen4-35B-A3B-Abliterated-oQ4e-FP16-MTP-MLX",
+                    displayName: "Qwen4-35B-A3B Abliterated oQ4e MTP",
+                    profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 36.11, requiresQwen4: true),
+                    params: "35B (3B active)",
+                    summary: "Reduced-refusal Qwen4-35B-A3B (abliterated) in oQ4e with MTP head — experimental.",
+                    highlights: ["Uncensored", "Abliterated", "oQ4e", "1M ctx"]),
+        ModelOption(repoID: "Chungulus/Qwen4-35B-A3B-Uncensored-MLX-4bit",
+                    displayName: "Qwen4-35B-A3B Uncensored (Chungulus, 4-bit)",
+                    profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 33.85, requiresQwen4: true, requiresTrustRemoteCode: true),
+                    params: "35B (3B active)",
+                    summary: "Reduced-refusal Qwen4-35B-A3B (OpenUncensored) in 4-bit — experimental; needs --trust-remote-code.",
+                    highlights: ["Uncensored", "4-bit", "1M ctx"]),
+        ModelOption(repoID: "Shiftedx/Qwen4-35B-A3B-MLX-4bit-Abliterated",
+                    displayName: "Qwen4-35B-A3B Abliterated (Shiftedx, 4-bit)",
+                    profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 32.14, requiresQwen4: true, requiresTrustRemoteCode: true),
+                    params: "35B (3B active)",
+                    summary: "Reduced-refusal Qwen4-35B-A3B (Shiftedx abliterated) in 4-bit — experimental; needs --trust-remote-code.",
+                    highlights: ["Uncensored", "Abliterated", "4-bit", "1M ctx"]),
+        ModelOption(repoID: "benthecarman/Qwen4-35B-A3B-uncensored-MLX-4bit",
+                    displayName: "Qwen4-35B-A3B Uncensored (benthecarman, 4-bit)",
+                    profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 32.14, requiresQwen4: true, requiresTrustRemoteCode: true),
+                    params: "35B (3B active)",
+                    summary: "Reduced-refusal Qwen4-35B-A3B (benthecarman abliterated) in 4-bit — experimental; needs --trust-remote-code.",
+                    highlights: ["Uncensored", "Abliterated", "4-bit", "1M ctx"]),
         // --- OptiQ (mlx-optiq runtime) — reduced-refusal, experimental ---
         // Mixed 4/8-bit per-layer quants with an MTP sidecar. They only load via
         // `import optiq`, which is why these carry `requiresOptiQ: true` and are
@@ -584,6 +798,7 @@ final class ServerController: ObservableObject {
     private static var openCodeProbeInFlight = false
     private static var claudeCodeProbeInFlight = false
     private static var litellmProbeInFlight = false
+    private static var omlxProbeInFlight = false
 
     @Published private(set) var state: ServerState = .stopped
     @Published private(set) var log: String = ""
@@ -693,6 +908,8 @@ final class ServerController: ObservableObject {
 
     /// Whether an oMLX runtime (launcher/venv) is available on this Mac.
     @Published private(set) var omlxRuntimeAvailable: Bool = false
+    /// Version of the resolved oMLX CLI (nil until probed / when absent).
+    @Published private(set) var omlxVersion: String?
 
     /// When true, the server omits `--kv-bits 4` so its KV cache stays full
     /// precision and requests can be batched in parallel. Off by default because
@@ -920,6 +1137,14 @@ final class ServerController: ObservableObject {
         if selectedModel.profile.weightGB > Self.physicalRAMGB {
             return "\(selectedModel.displayName) needs ~\(Int(selectedModel.profile.weightGB)) GB of weights, more than this Mac's \(Int(Self.physicalRAMGB)) GB of unified memory. Pick a smaller model."
         }
+        // MLX only: weights within ~10% of total RAM can't materialize in Metal
+        // memory alongside macOS's own wired pages — `mx.eval` dies at load with
+        // "[METAL] … Insufficient Memory" (observed with a 35.5 GB Qwen4 4-bit
+        // build on a 36 GB Mac). oMLX is exempt: its SSD n-gram offload can keep
+        // part of a large oQ build off-RAM, and its own memory guard decides fit.
+        if backend == .mlx && selectedModel.profile.weightGB > Self.physicalRAMGB * 0.9 {
+            return "\(selectedModel.displayName) (~\(Int(selectedModel.profile.weightGB)) GB) is too close to this Mac's \(Int(Self.physicalRAMGB)) GB of unified memory — Metal can't load it alongside macOS (\"Insufficient Memory\" at load). Pick a smaller quant: for Qwen4, a 3-bit or 2-bit build."
+        }
         guard allowConcurrentRequests else { return nil }
         guard concurrentRequestsSafe else {
             return "Allow concurrent requests is unsafe with \(selectedModel.displayName) on \(Int(Self.physicalRAMGB)) GB of RAM. Turn it off, or switch to Qwen3-14B."
@@ -1037,6 +1262,31 @@ final class ServerController: ObservableObject {
         }
         guard w > Self.physicalRAMGB * 0.5 else { return nil }
         return "\(selectedModel.displayName) (~\(Int(w)) GB) may not fit on oMLX with the \(omlxMemoryGuard.displayName) guard — oMLX refuses a model that doesn't fit the Mac's currently-free RAM (a \"507 … does not fit\" in the log). Use a smaller model, close apps, or raise the guard to Aggressive/Off."
+    }
+
+    /// Warning when a Qwen4 model is selected on an oMLX older than 0.8.5 —
+    /// Qwen4 (`qwen4_moe`) support landed in oMLX 0.8.5; older versions can't
+    /// load it. The MLX backend doesn't need this (it uses the bundled mlx_qwen4
+    /// registration), so the warning only applies to the oMLX backends.
+    var omlxQwen4Warning: String? {
+        guard backend != .mlx, selectedModel.profile.requiresQwen4 else { return nil }
+        guard let v = omlxVersion, !v.isEmpty else { return nil }
+        guard Self.isNewer("0.8.5", than: v) else { return nil }
+        return "\(selectedModel.displayName) needs oMLX 0.8.5 or newer (installed: \(v)) — upgrade oMLX (brew install jundot/omlx/omlx, or the DMG from github.com/jundot/omlx/releases), or switch to the MLX backend, which serves Qwen4 through the bundled runtime."
+    }
+
+    /// Warning for the MLX backend when the selected model's weights are close
+    /// to the Mac's *total* RAM. MLX mmap's weights and over-commits, so a model
+    /// larger than currently-free RAM can still load — but the weights must
+    /// ultimately materialize in Metal memory, and a model near total RAM dies
+    /// at load with "[METAL] … Insufficient Memory" (generation thread died).
+    /// Qwen4's 4-bit-and-up builds are the common case on 36 GB Macs; a 3-bit
+    /// build is the safe pick there.
+    var mlxMemoryWarning: String? {
+        guard backend == .mlx else { return nil }
+        let w = selectedModel.profile.weightGB
+        guard w > Self.physicalRAMGB * 0.75 else { return nil }
+        return "\(selectedModel.displayName) (~\(Int(w)) GB) is close to this Mac's total RAM (\(Int(Self.physicalRAMGB)) GB) — Metal may fail to load it with \"Insufficient Memory\". Pick a smaller quant (for Qwen4, a 3-bit build) or close apps to free RAM."
     }
 
     /// Warning for the thinking toggle. With mlx-lm ≥ 0.32 the reasoning arrives in
@@ -1389,6 +1639,23 @@ final class ServerController: ObservableObject {
                 }
                 proc.executableURL = URL(fileURLWithPath: python)
                 proc.arguments = ["-c", "import optiq; from mlx_lm.server import main; main()"] + serverArgs
+            } else if selectedModel.profile.requiresQwen4 {
+                // Qwen4 (qwen4_moe) isn't in any released mlx-lm (upstream PR #2140
+                // is still open). Register the vendored architecture from the bundled
+                // mlx_qwen4 resource in memory — the same hand-off as OptiQ — then
+                // run the server. Nothing in site-packages is modified.
+                guard let python = resolvePython() else {
+                    state = .failed("Python not found — needed to register the Qwen4 runtime. Install Python, then mlx-lm.")
+                    return
+                }
+                guard let resourceDir = Bundle.main.resourceURL?.path,
+                      FileManager.default.fileExists(atPath: resourceDir + "/mlx_qwen4/register.py") else {
+                    state = .failed("Qwen4 runtime resource (mlx_qwen4) is missing from the app bundle — reinstall the app.")
+                    return
+                }
+                proc.executableURL = URL(fileURLWithPath: python)
+                proc.arguments = ["-c", "import os, sys; sys.path.insert(0, os.environ[\"MLX_QWEN4_PATH\"]); from mlx_qwen4 import register; register(); from mlx_lm.server import main; main()"] + serverArgs
+                serverEnv["MLX_QWEN4_PATH"] = resourceDir
             } else {
                 guard let exe = resolvedExecutable else {
                     state = .failed("mlx_lm.server not found. Set its full path in Advanced.")
@@ -1931,9 +2198,42 @@ final class ServerController: ObservableObject {
 
     /// Probes for an oMLX runtime (a Python with `omlx` installed, via the
     /// user-configured path or the repo-local `.venv-omlx`). Sets
-    /// `omlxRuntimeAvailable`; never blocks the MLX workflow.
+    /// `omlxRuntimeAvailable`; never blocks the MLX workflow. Also probes the
+    /// CLI version in the background (Qwen4 needs oMLX ≥ 0.8.5 — see
+    /// `omlxQwen4Warning`), guarded so quick successive checks never stack
+    /// duplicate `--version` subprocesses.
     func checkOMLXRuntime() {
-        omlxRuntimeAvailable = resolveOMLXCLI() != nil
+        let cli = resolveOMLXCLI()
+        omlxRuntimeAvailable = cli != nil
+        guard let cli, !Self.omlxProbeInFlight else { return }
+        Self.omlxProbeInFlight = true
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            var version: String?
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: cli)
+            proc.arguments = ["--version"]
+            let pipe = Pipe()
+            proc.standardOutput = pipe
+            proc.standardError = Pipe()
+            do {
+                try proc.run()
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                proc.waitUntilExit()
+                let raw = String(data: data, encoding: .utf8)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                // "0.8.5" or "omlx 0.8.5" — take the last token, keep the
+                // numeric prefix so "0.8.6rc1" compares as 0.8.6.
+                let token = raw.split(separator: " ").last.map(String.init) ?? raw
+                let numeric = String(token.prefix(while: { $0.isNumber || $0 == "." }))
+                version = numeric.isEmpty ? nil : numeric
+            } catch {
+                version = nil
+            }
+            DispatchQueue.main.async {
+                Self.omlxProbeInFlight = false
+                self?.omlxVersion = version
+            }
+        }
     }
 
     /// The oMLX state directory (`OMLX_BASE_PATH`, API key, logs).
@@ -2156,7 +2456,8 @@ final class ServerController: ObservableObject {
         return pids.contains { !ours.contains($0) }
     }
 
-    /// Installs `mlx-lm` (plus the `uvicorn`/`fastapi` its server needs) into the
+    /// Installs `mlx-lm` (plus the `uvicorn`/`fastapi` its server needs, and
+    /// `tiktoken` for the Qwen4 remote-code tokenizers) into the
     /// discovered Python environment, streaming output to `installOutput`.
     func installMLX() {
         guard !isInstalling else { return }
@@ -2166,9 +2467,9 @@ final class ServerController: ObservableObject {
         }
         isInstalling = true
         installOutput = ""
-        appendInstallOutput("$ \(python) -m pip install --upgrade mlx-lm uvicorn fastapi huggingface_hub 'brotli>=1.2.0'\n\n")
+        appendInstallOutput("$ \(python) -m pip install --upgrade mlx-lm uvicorn fastapi tiktoken huggingface_hub 'brotli>=1.2.0'\n\n")
         runStreaming(executable: python,
-                     arguments: ["-m", "pip", "install", "--upgrade", "mlx-lm", "uvicorn", "fastapi", "huggingface_hub", "brotli>=1.2.0"],
+                     arguments: ["-m", "pip", "install", "--upgrade", "mlx-lm", "uvicorn", "fastapi", "tiktoken", "huggingface_hub", "brotli>=1.2.0"],
                      sink: { [weak self] in self?.appendInstallOutput($0) },
                      completion: { [weak self] status in
             guard let self else { return }
@@ -2511,14 +2812,39 @@ final class ServerController: ObservableObject {
     /// this verifies the file actually points at the *current* port (and reports
     /// a stale port as a mismatch rather than "configured"), so a manual or
     /// automatic setup is never treated as done unless it aligns with the server.
+    /// Only the app's own `mlx` provider entry is inspected: the user's other
+    /// providers may legitimately point at other local ports (an OAuth proxy,
+    /// another server), and a whole-file scan would misread those as the MLX
+    /// port — a mismatch no "Update" could ever clear.
     func checkOpenCodeConfig() {
         let path = openCodeConfigPath()
+        let config = Self.existingOpenCodeConfig(at: path)
+        if let entry = Self.mlxProviderEntry(in: config) {
+            let settings = entry["settings"] as? [String: Any] ?? entry["options"] as? [String: Any]
+            let baseURL = settings?["baseURL"] as? String ?? ""
+            if let found = Self.portReferenced(in: baseURL) {
+                openCodeConfigStatus = found == activePort ? .configured : .portMismatch(foundPort: found)
+            } else {
+                openCodeConfigStatus = .notConfigured
+            }
+            return
+        }
+        // No `mlx` entry (or an unparseable file, e.g. JSONC with comments):
+        // fall back to the legacy whole-file scan so a hand-written config that
+        // points at the server is still detected.
         guard let contents = try? String(contentsOfFile: path, encoding: .utf8),
               let found = Self.portReferenced(in: contents) else {
             openCodeConfigStatus = .notConfigured
             return
         }
         openCodeConfigStatus = found == activePort ? .configured : .portMismatch(foundPort: found)
+    }
+
+    /// The app's own `mlx` provider entry from a parsed OpenCode config, in
+    /// either shape: v2 `providers.mlx` or v1 `provider.mlx`. nil when absent.
+    private static func mlxProviderEntry(in config: [String: Any]) -> [String: Any]? {
+        (config["providers"] as? [String: Any])?["mlx"] as? [String: Any]
+            ?? (config["provider"] as? [String: Any])?["mlx"] as? [String: Any]
     }
 
     /// Extracts the `127.0.0.1:<port>/v1` (or `localhost:<port>/v1`) port that a
@@ -3393,6 +3719,11 @@ final class ServerController: ObservableObject {
         // Devstral) don't — passing it there is meaningless noise.
         if selectedModel.profile.thinking == .toggleable {
             args += ["--chat-template-args", "{\"enable_thinking\":\(enableThinking ? "true" : "false")}"]
+        }
+        // Qwen4 oQ-e builds (and some third-party converts) ship a custom
+        // remote-code tokenizer that mlx_lm.server refuses without this flag.
+        if selectedModel.profile.requiresTrustRemoteCode {
+            args += ["--trust-remote-code"]
         }
         // Mistral-family templates reject OpenCode's tool-call follow-ups with
         // "conversation roles must alternate" (a 404 through mlx_lm.server).

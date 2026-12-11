@@ -41,7 +41,7 @@ struct ContentView: View {
         var message: String {
             switch self {
             case .installMLX:
-                return "This runs pip install into your Python environment (mlx-lm, uvicorn, fastapi, huggingface_hub, brotli>=1.2.0) and may upgrade existing packages. You can run the same command yourself from “How to install mlx-lm manually”."
+                return "This runs pip install into your Python environment (mlx-lm, uvicorn, fastapi, tiktoken, huggingface_hub, brotli>=1.2.0) and may upgrade existing packages. You can run the same command yourself from “How to install mlx-lm manually”."
             case .installOptiQ:
                 return "This runs pip install mlx-optiq into your Python environment — the second runtime that loads OptiQ-quantized models (mixed 4/8-bit with an MTP sidecar). Only needed for the OptiQ models in the picker."
             case .installHF:
@@ -686,7 +686,7 @@ struct ContentView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Run this in the terminal (the same Python the rest uses):")
                             .font(.caption)
-                        codeBlock(title: "bash", code: "python3 -m pip install --upgrade mlx-lm uvicorn fastapi huggingface_hub 'brotli>=1.2.0'")
+                        codeBlock(title: "bash", code: "python3 -m pip install --upgrade mlx-lm uvicorn fastapi tiktoken huggingface_hub 'brotli>=1.2.0'")
                         Text("Then click \"Check status\" (or reopen the panel) so it re-detects mlx-lm.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -1377,6 +1377,16 @@ struct ContentView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else if let warning = server.omlxMemoryWarning {
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+            if let warning = server.omlxQwen4Warning {
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+            if let warning = server.mlxMemoryWarning {
                 Label(warning, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
                     .foregroundStyle(.orange)

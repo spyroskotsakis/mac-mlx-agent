@@ -200,6 +200,11 @@ brew install jundot/omlx/omlx
 # Download from https://github.com/jundot/omlx/releases and install it.
 ```
 
+> **Qwen4 needs oMLX ≥ 0.8.5.** Qwen4 (`qwen4_moe`) support landed in oMLX 0.8.5;
+> older versions can't load it (the app warns, and `start_server.sh` refuses with
+> upgrade instructions). The MLX backend serves Qwen4 at any oMLX version — or
+> with no oMLX at all — through the bundled `mlx_qwen4` runtime.
+
 ### oMLX memory guard
 
 Unlike MLX (whose mmap'd weights over-commit and load even when RAM is tight), oMLX runs a
@@ -243,7 +248,7 @@ missing, so a fresh machine shows its gaps up front.
 | Dependency | Why it's needed | Missing → the app does |
 |---|---|---|
 | **Python 3** | base runtime for mlx-lm, `hf`, and the server | warning + "How to install Python" instructions |
-| **mlx-lm** (`mlx_lm.server`) | the local server | one-click **Install** (`pip install mlx-lm uvicorn fastapi huggingface_hub 'brotli>=1.2.0'`) |
+| **mlx-lm** (`mlx_lm.server`) | the local server | one-click **Install** (`pip install mlx-lm uvicorn fastapi tiktoken huggingface_hub 'brotli>=1.2.0'`) |
 | **mlx-optiq** | second runtime for OptiQ (mixed 4/8-bit + MTP) models | one-click **Install** (`pip install mlx-optiq`) — only needed for the OptiQ models |
 | **oMLX** | optional second inference backend (port 8000) | one-click **Install** (`brew tap jundot/omlx && brew install jundot/omlx/omlx`, or the DMG) — only needed if you pick the oMLX backend |
 | **`hf` CLI** (`huggingface_hub`) | downloads models | one-click **Install** (`pip install huggingface_hub 'brotli>=1.2.0'`) |
@@ -283,7 +288,7 @@ writes the OpenCode + Claude Code configs that point at it.
 ./setup.sh --project-config --model <id>            # write ./opencode.jsonc for this project
 ```
 
-The menu offers the same 52 models as the app (see the table in Step 2).
+The menu offers the same 84 models as the app (see the table in Step 2).
 `--project-config` writes a project-level `opencode.jsonc` into the directory you
 run it from (no install, no download), so each agent project can control and see
 its own context / output / sampling — the values the app writes to the global
@@ -325,7 +330,7 @@ This pulls in `mlx`, `mlx-metal`, `mlx-lm`, and its CLI tools.
 
 The model must be **MLX format** — i.e. a pre-converted weight from the
 [`mlx-community` organization on Hugging Face](https://huggingface.co/mlx-community).
-The Qwen3-family models are the ones that **support tool calling** reliably for
+The Qwen3-family and Qwen4 models are the ones that **support tool calling** reliably for
 agents (Xcode / OpenCode / Claude Code); the rest are great for chat and
 generation but aren't the pick for agentic work. Pick one that fits your RAM;
 4-bit weights ≈ (parameters in billions) × 0.55 GB, 8-bit ≈ × 1 GB.
@@ -359,6 +364,24 @@ and are mirrored in the table's **Agent** column.
 | `mlx-community/Qwen3.5-2B-4bit` | 2B | 1.72 GB | 262,144 | ✅ | ✅ | Smallest Qwen. |
 | `RolanDorisTech/Qwen3.8-4B-Distill-MLX-4bit` | 4B | 2.49 GB | 262,144 | ✅ | — | Community Qwen3.8-4B distill (oQe 4-bit). |
 | `RolanDorisTech/Qwen3.8-2B-Distill-MLX-4bit` | 2B | 1.11 GB | 262,144 | ✅ | — | Community Qwen3.8-2B distill (oQe 4-bit). |
+| `mlx-community/Qwen4-35B-A3B-4bit` | 35B (3B active) | 32.15 GB | 1,048,576 | ✅ | ✅ | **Qwen4 flagship** MoE + 20B n-gram; long-horizon agentic coding, native 1M context. |
+| `mlx-community/Qwen4-35B-A3B-4bit-text` | 35B (3B active) | 31.26 GB | 1,048,576 | ✅ | ✅ | Qwen4 text-only conversion (vision weights stripped). |
+| `mlx-community/Qwen4-35B-A3B-8bit` | 35B (3B active) | 59.88 GB | 1,048,576 | ✅ | ✅ | Qwen4 8-bit — highest-quality standard quant; large-RAM Mac. |
+| `mlx-community/Qwen4-35B-A3B-6bit` | 35B (3B active) | 46.03 GB | 1,048,576 | ✅ | ✅ | Qwen4 6-bit — quality/RAM middle ground. |
+| `mlx-community/Qwen4-35B-A3B-6bit-text` | 35B (3B active) | 45.14 GB | 1,048,576 | ✅ | ✅ | Qwen4 6-bit, text-only. |
+| `mlx-community/Qwen4-35B-A3B-3bit` | 35B (3B active) | 25.22 GB | 1,048,576 | ✅ | ✅ | Qwen4 3-bit — smallest standard quant. |
+| `mlx-community/Qwen4-35B-A3B-3bit-text` | 35B (3B active) | 24.32 GB | 1,048,576 | ✅ | ✅ | Qwen4 3-bit, text-only — the smallest Qwen4 build. |
+| `mlx-community/Qwen4-35B-A3B-oQ4e-mtp` | 35B (3B active) | 35.22 GB | 1,048,576 | ✅ | ✅ | oMLX oQ4e mixed-precision + MTP — flagship oMLX build; needs `--trust-remote-code`. |
+| `mlx-community/Qwen4-35B-A3B-oQ6e-mtp` | 35B (3B active) | 48.72 GB | 1,048,576 | ✅ | ✅ | oMLX oQ6e + MTP; needs `--trust-remote-code`. |
+| `mlx-community/Qwen4-35B-A3B-oQ8e-mtp` | 35B (3B active) | 62.05 GB | 1,048,576 | ✅ | ✅ | oMLX oQ8e + MTP — near-8-bit quality; needs `--trust-remote-code`. |
+| `mlx-community/Qwen4-35B-A3B-oQ3e-mtp` | 35B (3B active) | 30.86 GB | 1,048,576 | ✅ | ✅ | oMLX oQ3e + MTP — compact oQ build; needs `--trust-remote-code`. |
+| `mlx-community/Qwen4-35B-A3B-oQ5e-mtp` | 35B (3B active) | 41.86 GB | 1,048,576 | ✅ | ✅ | oMLX oQ5e + MTP — mid-tier oQ build; needs `--trust-remote-code`. |
+| `mlx-community/Qwen4-35B-A3B-oQ2.5e-mtp` | 35B (3B active) | 27.83 GB | 1,048,576 | ✅ | ✅ | oMLX oQ2.5e + MTP — smallest oQ build; plain tokenizer. |
+| `mlx-community/Qwen4-35B-A3B-oQ4h` | 35B (3B active) | 34.67 GB | 1,048,576 | ✅ | ✅ | oMLX oQ4h — 8-bit hyper-connection projections; plain tokenizer, no MTP. |
+| `mlx-community/Qwen4-35B-A3B-oQ4h-mtp` | 35B (3B active) | 35.18 GB | 1,048,576 | ✅ | ✅ | oMLX oQ4h + MTP; plain tokenizer. |
+| `mlx-community/Qwen4-35B-A3B-oQ8h` | 35B (3B active) | 60.14 GB | 1,048,576 | ✅ | ✅ | oMLX oQ8h — high-quality oQ build; plain tokenizer. |
+| `mlx-community/Qwen4-35B-A3B-oQ8h-mtp` | 35B (3B active) | 61.05 GB | 1,048,576 | ✅ | ✅ | oMLX oQ8h + MTP; plain tokenizer. |
+| `mlx-community/Qwen4-35B-A3B-affine8-mtp` | 35B (3B active) | 60.8 GB | 1,048,576 | ✅ | ✅ | Uniform affine 8-bit + MTP (full payload); needs `--trust-remote-code`. |
 | `mlx-community/Devstral-Small-2-24B-Instruct-2512-4bit` | 24B | 15.10 GB | 393,216 | — | — | Mistral coding specialist. |
 | `mlx-community/gemma-4-12B-it-qat-4bit` | 12B | 10.99 GB | 262,144 | — | — | Google, multilingual. |
 | `mlx-community/Ministral-3-8B-Instruct-2512-4bit` | 8B | 5.60 GB | 262,144 | — | — | Edge/on-device, multilingual. |
@@ -398,6 +421,20 @@ and are mirrored in the table's **Agent** column.
 | `TheCluster/Qwen3.5-2B-Uncensored-HauhauCS-Aggressive-MLX-bf16` | 2B | 4.43 GB | 262,144 | ✅ | — | **Uncensored** — strongly uncensored Qwen3.5-2B (aggressive); BF16. |
 | `AITRADER/Jackrong-Qwen3.5-2B-Claude-Reasoning-abliterated-fp16-MLX` | 2B | 4.43 GB | 262,144 | — | — | **Uncensored** — reasoning-distilled, abliterated Qwen3.5-2B; FP16. |
 | `mlx-community/SmolLM3-3B-abliterated-bf16` | 3B | 6.15 GB | 65,536 | ✅ | — | **Uncensored** — general-purpose abliterated SmolLM3-3B; BF16. |
+| `mlx-community/Qwen4-35B-A3B-Uncensored-v2-MLX-8bit` | 35B (3B active) | 61.6 GB | 1,048,576 | ✅ | — | **Uncensored** — Qwen4 Uncensored v2; 8-bit + MTP, experimental. |
+| `mlx-community/Huihui-Qwen4-35B-A3B-abliterated-oQ3e-mtp` | 35B (3B active) | 30.86 GB | 1,048,576 | ✅ | — | **Uncensored** — huihui-ai abliterated Qwen4; oQ3e + MTP, experimental. |
+| `mlx-community/Huihui-Qwen4-35B-A3B-abliterated-oQ6e-mtp` | 35B (3B active) | 48.72 GB | 1,048,576 | ✅ | — | **Uncensored** — huihui-ai abliterated Qwen4; oQ6e + MTP, experimental. |
+| `mlx-community/Huihui-Qwen4-35B-A3B-abliterated-oQ8e-mtp` | 35B (3B active) | 62.05 GB | 1,048,576 | ✅ | — | **Uncensored** — huihui-ai abliterated Qwen4; oQ8e + MTP, experimental. |
+| `AtomicChat/Qwen4-35B-A3B-Uncensored-MLX-AD-4bit` | 35B (3B active) | 35.55 GB | 1,048,576 | ✅ | — | **Uncensored** — AtomicChat abliterated Qwen4; 4-bit, experimental (needs 48 GB+ RAM). |
+| `AtomicChat/Qwen4-35B-A3B-Uncensored-MLX-AD-3bit` | 35B (3B active) | 26.95 GB | 1,048,576 | ✅ | — | **Uncensored** — AtomicChat abliterated Qwen4; 3-bit, experimental (tight on 36 GB Macs). |
+| `AtomicChat/Qwen4-35B-A3B-Uncensored-MLX-AD-2bit` | 35B (3B active) | 20.36 GB | 1,048,576 | ✅ | — | **Uncensored** — AtomicChat abliterated Qwen4; 2-bit, experimental (fits 36 GB Macs). |
+| `nokeepai/Qwen4-35B-A3B-Unbound-MLX-4bit` | 35B (3B active) | 32.65 GB | 1,048,576 | ✅ | — | **Uncensored** — nokeepai Unbound Qwen4; 4-bit, experimental. |
+| `hletrd/Qwen4-35B-A3B-Uncensored-MLX-8bit` | 35B (3B active) | 60.26 GB | 1,048,576 | ✅ | — | **Uncensored** — hletrd abliterated Qwen4; 8-bit, experimental. |
+| `alexcovo/Qwen4-35B-A3B-OBLITERATED-MLX-4bit-text` | 35B (3B active) | 31.26 GB | 1,048,576 | ✅ | — | **Uncensored** — OBLITERATUS Qwen4, text-only; 4-bit, experimental. |
+| `Studio-Research-M1/Qwen4-35B-A3B-Abliterated-oQ4e-FP16-MTP-MLX` | 35B (3B active) | 36.11 GB | 1,048,576 | ✅ | — | **Uncensored** — abliterated Qwen4; oQ4e + MTP, experimental. |
+| `Chungulus/Qwen4-35B-A3B-Uncensored-MLX-4bit` | 35B (3B active) | 33.85 GB | 1,048,576 | ✅ | — | **Uncensored** — OpenUncensored Qwen4; 4-bit, experimental; needs `--trust-remote-code`. |
+| `Shiftedx/Qwen4-35B-A3B-MLX-4bit-Abliterated` | 35B (3B active) | 32.14 GB | 1,048,576 | ✅ | — | **Uncensored** — Shiftedx abliterated Qwen4; 4-bit, experimental; needs `--trust-remote-code`. |
+| `benthecarman/Qwen4-35B-A3B-uncensored-MLX-4bit` | 35B (3B active) | 32.14 GB | 1,048,576 | ✅ | — | **Uncensored** — benthecarman abliterated Qwen4; 4-bit, experimental; needs `--trust-remote-code`. |
 | `mlx-community/Qwen3.8-27B-Uncensored-OptiQ-4bit` | 27B | 19.8 GB | 262,144 | ✅ | — | **Uncensored (OptiQ)** — reduced-refusal Qwen3.8 in mixed 4/8-bit; requires `mlx-optiq`, experimental. |
 | `mlx-community/Qwen3.8-27B-OBLITERATED-OptiQ-4bit` | 27B | 20.7 GB | 262,144 | ✅ | — | **Uncensored (OptiQ)** — reduced-refusal Qwen3.8 in mixed 4/8-bit; requires `mlx-optiq`, experimental. |
 
@@ -418,6 +455,34 @@ and are mirrored in the table's **Agent** column.
 > safety/refusal training removed. The OptiQ variants require the `mlx-optiq`
 > runtime (see Step 1). Treat their output with caution and evaluate only on
 > authorized or sandboxed targets.
+
+> **Qwen4 models (`qwen4_moe`) — runtime requirements.** No released mlx-lm
+> ships the Qwen4 architecture yet (upstream support is still an open PR), so on
+> the **MLX backend** the app and `start_server.sh` launch Qwen4 through the
+> vendored [`mlx_qwen4/`](mlx_qwen4/README.md) registration — the same hand-off
+> as OptiQ (`register(); from mlx_lm.server import main; main()`). Nothing in
+> your Python install is modified, and a future mlx-lm release with native
+> Qwen4 support takes precedence automatically. A bare
+> `mlx_lm.server --model …Qwen4…` outside the app/launcher won't load until
+> upstream merges support. On the **oMLX backend**, Qwen4 needs **oMLX ≥ 0.8.5**
+> (older versions refuse it); oMLX also unlocks the oQ builds' MTP decoding and
+> SSD n-gram offload. The oQ-e/affine8 builds (and the Chungulus/Shiftedx/
+> benthecarman converts) ship a custom remote-code tokenizer: the app and
+> launcher pass `--trust-remote-code` for them automatically, and the tokenizer
+> needs the `tiktoken` package (installed by setup). Two more Qwen4 notes:
+> thinking defaults **on** (the app passes `enable_thinking=false` unless you
+> enable it), and prompt-cache reuse is unavailable on the MLX backend (the
+> hybrid linear-attention state can't be trimmed) — the architecture's
+> sparse/linear attention keeps prefill cheap regardless. The plain-tokenizer
+> builds (`-text`, standard quants, oQ2.5e/oQh) render special-token text like
+> `<|im_start|>` inside messages as real control tokens — strip such text from
+> untrusted prompts, or use an oQ-e build with the reference tokenizer.
+> **RAM:** Qwen4's n-gram table lives in RAM on the MLX backend — the 4-bit
+> builds are 31–35 GB and need a 48 GB+ Mac; on a 36 GB Mac use a 3-bit build
+> (24–25 GB). 6-bit needs ~64 GB, 8-bit ~96 GB+. The app warns before Start when
+> a model's weights are close to the Mac's total RAM, and on the MLX backend
+> refuses to start a model whose weights exceed ~90% of total RAM (Metal can't
+> load it alongside macOS).
 
 > **Params:** dense models list total parameters; MoE models list `total (active per token)`. Gemma 4 “E” models are MoE and list *effective* parameters (their totals are higher).
 
@@ -478,6 +543,14 @@ mlx_lm.server --model "$MODEL" --port "$PORT" \
 > `python -c "import optiq; from mlx_lm.server import main; main()"` for them, so
 > the `import optiq` registers the OptiQ architecture + MTP sidecar first. Install
 > `mlx-optiq` before serving those two models (see Step 1).
+
+> **Qwen4 models** use the same hand-off with the repo's vendored
+> [`mlx_qwen4/`](mlx_qwen4/README.md) package: `start_server.sh` (and the app,
+> from its bundled copy) run `python -c "…mlx_qwen4.register(); from
+> mlx_lm.server import main; main()"`, registering the `qwen4_moe` architecture
+> in memory — no released mlx-lm ships it yet. Builds with a remote-code
+> tokenizer (the oQ-e/affine8 set and three third-party converts) also get
+> `--trust-remote-code` automatically and need `tiktoken` (installed by setup).
 
 The server loads the model and listens on `http://127.0.0.1:8080` (port `8080`
 by default). Useful flags: `--host`, `--port`, `--max-tokens`, `--temp`,

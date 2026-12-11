@@ -12,6 +12,7 @@
 		ABCDEFABCDEF000000000015 /* ServerController.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABCDEFABCDEF000000000012 /* ServerController.swift */; };
 		ABCDEFABCDEF000000000019 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABCDEFABCDEF000000000018 /* main.swift */; };
 		ABCDEFABCDEF000000000017 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = ABCDEFABCDEF000000000016 /* Assets.xcassets */; };
+		ABCDEFABCDEF000000000021 /* mlx_qwen4 in Resources */ = {isa = PBXBuildFile; fileRef = ABCDEFABCDEF000000000020 /* mlx_qwen4 */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -21,6 +22,7 @@
 		ABCDEFABCDEF000000000012 /* ServerController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerController.swift; sourceTree = "<group>"; };
 		ABCDEFABCDEF000000000018 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		ABCDEFABCDEF000000000016 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		ABCDEFABCDEF000000000020 /* mlx_qwen4 */ = {isa = PBXFileReference; lastKnownFileType = folder; name = mlx_qwen4; path = ../../mlx_qwen4; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -58,6 +60,7 @@
 				ABCDEFABCDEF000000000012 /* ServerController.swift */,
 				ABCDEFABCDEF000000000018 /* main.swift */,
 				ABCDEFABCDEF000000000016 /* Assets.xcassets */,
+				ABCDEFABCDEF000000000020 /* mlx_qwen4 */,
 			);
 			path = MLXServer;
 			sourceTree = "<group>";
@@ -121,6 +124,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				ABCDEFABCDEF000000000017 /* Assets.xcassets in Resources */,
+				ABCDEFABCDEF000000000021 /* mlx_qwen4 in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

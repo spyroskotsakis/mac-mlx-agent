@@ -10,7 +10,8 @@ that reads `AGENTS.md` instead of `CLAUDE.md`.
 - **Only add MLX-compatible models.** A model may be added to the picker
   (`ServerController.availableModels` → `setup.sh` → `start_server.sh` →
   `README.md`) only if it is an MLX-format repo that `mlx_lm.server` (or the
-  `mlx-optiq` runtime) actually loads: `mlx-community/*`-style `.safetensors`
+  `mlx-optiq` runtime, or the vendored `mlx_qwen4` registration for Qwen4)
+  actually loads: `mlx-community/*`-style `.safetensors`
   shards plus a `config.json` carrying an MLX `quantization` dict and a
   `model_type` mlx-lm supports. Never add a raw GGUF or Transformers/PyTorch-only
   model — it will not load and lies to users. Verify the repo

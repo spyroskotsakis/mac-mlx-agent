@@ -28,6 +28,22 @@ package registers the architecture and the server launches via
 by `ModelProfile.requiresOptiQ` in `ServerController` and `OPTIQ_MODELS` in
 `start_server.sh`; `setup.sh` and the app both install `mlx-optiq`.
 
+There is a **third registration path** for Qwen4 (`model_type: qwen4_moe`): no
+released mlx-lm ships that architecture (upstream PR ml-explore/mlx-lm#2140 is
+still open), so the vendored `mlx_qwen4/` package (that PR's `qwen4_exp` extension
++ QSA Metal kernel, MIT, adapted for released mlx-lm's import layout) is
+registered **in memory** at launch — `python -c "…mlx_qwen4.register(); from
+mlx_lm.server import main; main()"` — the same hand-off as OptiQ. Nothing in
+site-packages is modified; a release that remaps `qwen4_moe` natively takes
+precedence. Gated by `ModelProfile.requiresQwen4` / `QWEN4_MODELS`; the app
+bundles `mlx_qwen4/` as a resource (folder reference in the Xcode project), the
+CLI uses the repo-root copy. oMLX ≥ 0.8.5 runs Qwen4 natively. The oQ-e/affine8
+Qwen4 builds (and some third-party converts) ship a remote-code tokenizer —
+`ModelProfile.requiresTrustRemoteCode` / `TRUST_REMOTE_CODE_MODELS` add
+`--trust-remote-code`, and both installers install `tiktoken` for it. Qwen4's
+hybrid caches (CacheList/ArraysCache) can't be trimmed, so prompt-cache reuse
+doesn't apply on the MLX backend; `--kv-bits` is a harmless no-op for them.
+
 ## Backends (MLX vs oMLX vs oMLX-M5)
 
 The server runs **one backend at a time** (`ServerController.Backend`). MLX is the
@@ -85,6 +101,9 @@ default; oMLX and its M5 profile are opt-in.
 - `setup.sh` — one-command terminal setup: check/install prerequisites, download a model, write OpenCode + Claude Code configs.
 - `install.sh` — one-line `curl | bash` installer: fetches the latest GitHub release and installs `MLXServer.app` via curl/ditto, so no Gatekeeper quarantine (version-agnostic; README points at `main/install.sh`).
 - `start_server.sh` — terminal launcher for `mlx_lm.server` (KV-cache + sampling fixes).
+- `mlx_qwen4/` — vendored Qwen4 (`qwen4_moe`) architecture support for released
+  mlx-lm (PR ml-explore/mlx-lm#2140 + the QSA kernel, MIT); registered in memory
+  at launch by the app (bundled resource) and `start_server.sh`. See its README.
 - `claude-local.sh` — launches Claude Code pointed at the local LiteLLM bridge.
 - `litellm-mlx.yaml` — LiteLLM config translating Anthropic → OpenAI for the bridge.
 - `.venv-litellm/` — (gitignored) isolated venv for `litellm[proxy]`.
@@ -104,7 +123,7 @@ default; oMLX and its M5 profile are opt-in.
 ## Models & capability classification
 
 `ServerController.availableModels` is the single source of truth for the picker
-(52 models). Every model is classified by a **primary capability tag**, which must
+(84 models). Every model is classified by a **primary capability tag**, which must
 be the *first* entry in its `highlights` array, plus optional modifiers. The tag
 vocabulary is fixed — don't invent new primary tags without updating this file,
 `README.md`, and `MLXServer/README.md` together.
@@ -180,6 +199,12 @@ mlx-lm later gains image processors for `qwen3_5` / `gemma4` / `mistral3`, revis
    - `rotatingKVCache: true` for Gemma 4 / Ministral 3 / Llama 3.2 / GPT-OSS
      (they have no quantized KV form, so `--kv-bits` must be skipped).
    - `requiresOptiQ: true` for OptiQ-quantized models.
+   - `requiresQwen4: true` for Qwen4 (`qwen4_moe`) checkpoints — they launch via
+     the vendored `mlx_qwen4` registration on the MLX backend (oMLX ≥ 0.8.5 runs
+     them natively). Also add them to `QWEN4_MODELS` in `start_server.sh`.
+   - `requiresTrustRemoteCode: true` when the repo's tokenizer_config.json has
+     an `auto_map` (custom remote-code tokenizer) — adds `--trust-remote-code`;
+     mirror in `TRUST_REMOTE_CODE_MODELS`. The tokenizer needs `tiktoken`.
 3. Classify: first `highlight` = one of the six primary tags. Do **not** add a
    `Vision` tag — image input isn't served (see above). Add `Distill` / `OptiQ` as
    applicable.
@@ -200,7 +225,8 @@ mlx-lm later gains image processors for `qwen3_5` / `gemma4` / `mistral3`, revis
 ## Critical invariants (do not violate)
 
 - **Only add MLX-compatible models.** Every model in `availableModels` must be an
-  MLX-format repo that `mlx_lm.server` (or the OptiQ runtime) actually loads —
+  MLX-format repo that `mlx_lm.server` (or the OptiQ runtime, or the vendored
+  `mlx_qwen4` registration for Qwen4) actually loads —
   `mlx-community/*` safetensors with an MLX `quantization` dict, never a GGUF or
   Transformers/PyTorch-only repo. Verify before adding (see "How to add a model",
   step 0).
@@ -211,7 +237,10 @@ mlx-lm later gains image processors for `qwen3_5` / `gemma4` / `mistral3`, revis
   enforces this in `ServerController`: `concurrentRequestsSafe` requires
   `model.weightGB <= physicalRAMGB / 4`; `start()` hard-blocks otherwise, the
   toggle is disabled for too-large models, and launching auto-clamps the setting.
-  Keep this guard intact.
+  `memorySafetyBlock()` also hard-blocks a model whose weights exceed total RAM
+  (any backend) or ~90% of total RAM on the MLX backend (Metal can't materialize
+  the weights alongside macOS — `mx.eval` OOMs at load); oMLX is exempt from the
+  90% rule (SSD n-gram offload + its own memory guard). Keep this guard intact.
 - **KV-cache quantization is load-bearing.** The 35B needs `--kv-bits 4`
   (+ `--max-tokens 8192`) to fit in unified memory. Full-precision KV OOMs on
   long agent prompts.
