@@ -302,10 +302,12 @@ Everything below is the manual, step-by-step version of what `setup.sh` does.
 ## Step 1 — Install MLX-LM
 
 ```bash
-pip install mlx-lm
+pip install mlx-lm uvicorn fastapi tiktoken huggingface_hub 'brotli>=1.2.0'
 ```
 
-This pulls in `mlx`, `mlx-metal`, `mlx-lm`, and its CLI tools.
+This pulls in `mlx`, `mlx-metal`, `mlx-lm`, and its CLI tools; `uvicorn`/`fastapi`
+back the server, `tiktoken` is needed by the Qwen4 oQ-e remote-code tokenizers,
+and `huggingface_hub` (the `hf` CLI) + `brotli` handle model downloads.
 
 > **OptiQ models need a second runtime.** The two OptiQ-quantized models
 > (`Qwen3.8-27B-Uncensored-OptiQ-4bit`, `Qwen3.8-27B-OBLITERATED-OptiQ-4bit`) are
@@ -319,6 +321,13 @@ This pulls in `mlx`, `mlx-metal`, `mlx-lm`, and its CLI tools.
 >
 > `start_server.sh` and the app both launch those models through
 > `python -c "import optiq; from mlx_lm.server import main; main()"` automatically.
+
+> **Qwen4 models need no extra install.** No released mlx-lm ships `qwen4_moe`
+> yet, so `start_server.sh` and the app register the vendored
+> [`mlx_qwen4/`](mlx_qwen4/README.md) architecture in memory at launch (the same
+> hand-off as OptiQ). The oQ-e/affine8 builds' remote-code tokenizer additionally
+> needs `tiktoken` (included above) and gets `--trust-remote-code` automatically.
+> On the oMLX backend, Qwen4 needs oMLX ≥ 0.8.5 instead.
 
 > **Note:** `mlx-lm` upgrades `transformers`/`tokenizers` to recent versions.
 > If you share a Python env with `litellm`, `sentence-transformers`, or

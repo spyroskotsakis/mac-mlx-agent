@@ -17,8 +17,11 @@ lives in the menu bar, next to the clock.
   Cyber — the reduced-refusal GLM pair, the Qwen3.8-9B Heretic Uncensored,
   Qwen3.5-4B Uncensored, Qwen3.6-35B-A3B Heretic Uncensored, Frost-Cyber-Mini
   Uncensored, Cyber-Ornith, Qwen3.5-2B Uncensored, Claude-Reasoning 2B, SmolLM3-3B,
-  the Qwen3.8-4B/2B Distills, and the two OptiQ Qwen3.8 Uncensored/Obliterated
-  models), each with its own profile, description, and highlights.
+  the Qwen3.8-4B/2B Distills, the two OptiQ Qwen3.8 Uncensored/Obliterated
+  models, the full Qwen4-35B-A3B set — standard 3/4/6/8-bit and text-only
+  conversions, the oQ mixed-precision MTP builds, Uncensored v2, the Huihui
+  abliterated oQ builds — and 10 third-party uncensored Qwen4 converts), each
+  with its own profile, description, and highlights.
 - Shows a **live log** of the server (model load progress, requests, errors).
 - Lets you override the **port** and the **`mlx_lm.server` path** under *Advanced*.
 - **Model settings** — per-model **thinking mode** toggle and an adjustable
@@ -53,8 +56,9 @@ install instruction) when it's missing:
 | Dependency | Why it's needed | Missing → the app does |
 |---|---|---|
 | **Python 3** | base runtime for mlx-lm, `hf`, and the server | warning + "How to install Python" instructions |
-| **mlx-lm** (`mlx_lm.server`) | the local server | **Install** (`pip install mlx-lm uvicorn fastapi huggingface_hub 'brotli>=1.2.0'`) |
+| **mlx-lm** (`mlx_lm.server`) | the local server | **Install** (`pip install mlx-lm uvicorn fastapi tiktoken huggingface_hub 'brotli>=1.2.0'`) |
 | **mlx-optiq** | second runtime for OptiQ (4/8-bit + MTP) models | **Install** (`pip install mlx-optiq`) — only shown for OptiQ models |
+| **oMLX** | optional second backend (port 8000) | **Install** (Homebrew or DMG) — Qwen4 needs oMLX ≥ 0.8.5 |
 | **`hf` CLI** (`huggingface_hub`) | downloads models | **Install** (`pip install huggingface_hub 'brotli>=1.2.0'`) |
 | **Model files** | the weights to serve | **Download** with a live progress bar |
 | **OpenCode** | recommended agent | "How to install OpenCode" fold-out |
@@ -88,6 +92,12 @@ precision (16-bit) — only for small models on Macs with RAM to spare. Sliding-
 also ignored while **Allow concurrent requests** is on. The **Prompt cache** byte
 cap and sequence count sit beside it in the same section.
 
+**Memory pre-flight.** A model whose weights are close to the Mac's total RAM
+(> 75%) shows a warning under the picker before Start; on the MLX backend, weights
+above ~90% of total RAM are hard-blocked at Start — Metal can't materialize them
+alongside macOS ("Insufficient Memory" at load). For Qwen4 on a 36 GB Mac, pick a
+3-bit or 2-bit build. oMLX applies its own memory guard instead (Advanced).
+
 ## OpenCode setup (automatic or manual)
 
 The **Integrations** section first checks whether the `opencode` CLI is
@@ -115,7 +125,10 @@ disconnect can't wedge the single generation thread — see the main repo
 `README.md`).
 
 Because the config is **port-specific**, the status re-checks the current port
-every time the panel opens (and whenever you change the port):
+every time the panel opens (and whenever you change the port). The check inspects
+**only the app's own `mlx` provider entry** — your other providers may point at
+other local ports (an OAuth proxy, another server) without triggering a false
+mismatch:
 
 | Status | Meaning |
 |--------|---------|
@@ -216,26 +229,33 @@ Edit `ServerController.availableModels` in `MLXServer/ServerController.swift`:
 static let availableModels: [ModelOption] = [
     ModelOption(repoID: "mlx-community/Qwen3.5-35B-A3B-4bit",
                 displayName: "Qwen3.5-35B-A3B (4-bit)",
-                profile: ModelProfile(maxContext: 262_144, thinkingSupported: true, weightGB: 18),
+                profile: ModelProfile(maxContext: 262_144, thinking: .toggleable, weightGB: 18),
                 params: "35B (3B active)",
                 summary: "Flagship Qwen MoE — the strongest agentic coding and reasoning here.",
                 highlights: ["Agent", "MoE 3B active", "262K ctx"]),
     ModelOption(repoID: "mlx-community/Qwen2.5-Coder-7B-Instruct-4bit",
                 displayName: "Qwen2.5-Coder-7B-Instruct (4-bit)",
-                profile: ModelProfile(maxContext: 32_768, thinkingSupported: false, weightGB: 4.28),
+                profile: ModelProfile(maxContext: 32_768, thinking: .none, weightGB: 4.28),
                 params: "7B",
                 summary: "Dedicated code model — strong at snippets and refactors.",
                 highlights: ["Code", "Fast", "No thinking", "32K ctx"]),
     ModelOption(repoID: "mlx-community/Qwen3.8-27B-Uncensored-OptiQ-4bit",
                 displayName: "Qwen3.8-27B Uncensored OptiQ (4-bit)",
-                profile: ModelProfile(maxContext: 262_144, thinkingSupported: true, weightGB: 19.8,
+                profile: ModelProfile(maxContext: 262_144, thinking: .toggleable, weightGB: 19.8,
                                       requiresOptiQ: true),
                 params: "27B",
                 summary: "Reduced-refusal Qwen3.8 in OptiQ mixed 4/8-bit — experimental.",
                 highlights: ["Uncensored", "OptiQ", "Experimental"]),
+    ModelOption(repoID: "mlx-community/Qwen4-35B-A3B-3bit-text",
+                displayName: "Qwen4-35B-A3B (3-bit, text-only)",
+                profile: ModelProfile(maxContext: 1_048_576, thinking: .toggleable, weightGB: 24.32,
+                                      requiresQwen4: true),
+                params: "35B (3B active)",
+                summary: "Text-only Qwen4 in 3-bit — the smallest Qwen4 build.",
+                highlights: ["Agent", "Text-only", "3-bit", "1M ctx"]),
     ModelOption(repoID: "mlx-community/Your-New-Model-4bit",
                 displayName: "Your New Model (4-bit)",
-                profile: ModelProfile(maxContext: 32768, thinkingSupported: false, weightGB: 4),
+                profile: ModelProfile(maxContext: 32768, thinking: .none, weightGB: 4),
                 params: "…",
                 summary: "…",
                 highlights: ["…"]),
@@ -260,7 +280,7 @@ appears in `./setup.sh`'s list with no tag and no description.
 `agentNote` restriction — `summary` carries any special note (e.g. "enable
 thinking").
 
-Each model carries a **profile** with five fields:
+Each model carries a **profile** with seven fields:
 
 - `maxContext` — the model's maximum context length (its
   `max_position_embeddings`); this is the upper bound for the **Context window**
@@ -280,6 +300,14 @@ Each model carries a **profile** with five fields:
 - `requiresOptiQ` — true for OptiQ-quantized models (mixed 4/8-bit + MTP
   sidecar); they launch through `python -c "import optiq; …"` and need the
   `mlx-optiq` package.
+- `requiresQwen4` — true for Qwen4 (`qwen4_moe`) checkpoints; no released
+  mlx-lm ships that architecture, so they launch through the bundled
+  `mlx_qwen4` registration (`python -c "…register(); …"`). oMLX ≥ 0.8.5 runs
+  them natively. Mirror in `QWEN4_MODELS` (`start_server.sh`).
+- `requiresTrustRemoteCode` — true when the repo ships a custom remote-code
+  tokenizer (`auto_map` in tokenizer_config.json — the Qwen4 oQ-e/affine8
+  builds and some third-party converts); adds `--trust-remote-code`, and the
+  tokenizer needs `tiktoken`. Mirror in `TRUST_REMOTE_CODE_MODELS`.
 
 The **Max tokens** output limit is *not* per-model — every Qwen3-family model
 generates at most 32,768 tokens per response, so it lives as a single constant
@@ -292,4 +320,5 @@ Download the model first (the server also auto-downloads on first launch). The
 selected model is remembered across launches.
 
 > Only use a model whose tool-call format `mlx_lm.server` can actually parse —
-> for agent work that's the Qwen3-family models. See the main repo `README.md`.
+> for agent work that's the Qwen3-family and Qwen4 models. See the main repo
+> `README.md`.
