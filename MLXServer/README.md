@@ -58,6 +58,7 @@ install instruction) when it's missing:
 | **Python 3** | base runtime for mlx-lm, `hf`, and the server | warning + "How to install Python" instructions |
 | **mlx-lm** (`mlx_lm.server`) | the local server | **Install** (`pip install mlx-lm uvicorn fastapi tiktoken huggingface_hub 'brotli>=1.2.0'`) |
 | **mlx-optiq** | second runtime for OptiQ (4/8-bit + MTP) models | **Install** (`pip install mlx-optiq`) — only shown for OptiQ models |
+| **tiktoken** | tokenizer library for the Qwen4 oQ-e/affine8 remote-code tokenizers | **Install** (`pip install tiktoken`) — only shown for those models |
 | **oMLX** | optional second backend (port 8000) | **Install** (Homebrew or DMG) — Qwen4 needs oMLX ≥ 0.8.5 |
 | **`hf` CLI** (`huggingface_hub`) | downloads models | **Install** (`pip install huggingface_hub 'brotli>=1.2.0'`) |
 | **Model files** | the weights to serve | **Download** with a live progress bar |

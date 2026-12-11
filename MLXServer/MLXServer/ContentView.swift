@@ -17,7 +17,7 @@ struct ContentView: View {
     /// auto-config buttons modify the Python environment or overwrite a config
     /// file, so the user confirms each one before it runs.
     private enum PendingConfirm: String, Identifiable {
-        case installMLX, installOptiQ, installHF, installLitellm, installOMLX
+        case installMLX, installOptiQ, installTiktoken, installHF, installLitellm, installOMLX
         case writeOpenCode, writeClaudeCode, writeLitellm
         case deleteModel, deleteAllModels
 
@@ -27,6 +27,7 @@ struct ContentView: View {
             switch self {
             case .installMLX: return "Install mlx-lm?"
             case .installOptiQ: return "Install mlx-optiq?"
+            case .installTiktoken: return "Install tiktoken?"
             case .installHF: return "Install the Hugging Face CLI?"
             case .installLitellm: return "Install LiteLLM?"
             case .installOMLX: return "Install oMLX?"
@@ -44,6 +45,8 @@ struct ContentView: View {
                 return "This runs pip install into your Python environment (mlx-lm, uvicorn, fastapi, tiktoken, huggingface_hub, brotli>=1.2.0) and may upgrade existing packages. You can run the same command yourself from “How to install mlx-lm manually”."
             case .installOptiQ:
                 return "This runs pip install mlx-optiq into your Python environment — the second runtime that loads OptiQ-quantized models (mixed 4/8-bit with an MTP sidecar). Only needed for the OptiQ models in the picker."
+            case .installTiktoken:
+                return "This runs pip install tiktoken into your Python environment — the tokenizer library the Qwen4 oQ-e/affine8 remote-code tokenizers need. Only needed for those models."
             case .installHF:
                 return "This runs pip install huggingface_hub (and pins brotli>=1.2.0, which model downloads need) into your Python environment. No Hugging Face account or token is needed."
             case .installLitellm:
@@ -67,6 +70,7 @@ struct ContentView: View {
             switch self {
             case .installMLX: return "Install mlx-lm"
             case .installOptiQ: return "Install mlx-optiq"
+            case .installTiktoken: return "Install tiktoken"
             case .installHF: return "Install hf"
             case .installLitellm: return "Install LiteLLM"
             case .installOMLX: return "Install oMLX"
@@ -82,7 +86,7 @@ struct ContentView: View {
         /// install into a Python env is a normal (but still confirmed) action.
         var destructive: Bool {
             switch self {
-            case .installMLX, .installOptiQ, .installHF, .installLitellm, .installOMLX: return false
+            case .installMLX, .installOptiQ, .installTiktoken, .installHF, .installLitellm, .installOMLX: return false
             case .writeOpenCode, .writeClaudeCode, .writeLitellm: return true
             case .deleteModel, .deleteAllModels: return true
             }
@@ -153,6 +157,7 @@ struct ContentView: View {
         switch confirm {
         case .installMLX: server.installMLX()
         case .installOptiQ: server.installOptiQ()
+        case .installTiktoken: server.installTiktoken()
         case .installHF: server.installHF()
         case .installLitellm: server.installLitellm()
         case .installOMLX: server.installOMLX()
@@ -725,6 +730,36 @@ struct ContentView: View {
                 }
             }
 
+            if server.selectedModel.profile.requiresTrustRemoteCode {
+                requirementRow(
+                    ok: server.tiktokenHealthy,
+                    showAction: !server.tiktokenHealthy,
+                    title: "tiktoken (remote-code tokenizer)",
+                    detail: tiktokenDetail,
+                    buttonTitle: "Install",
+                    action: { confirm(.installTiktoken) }
+                )
+
+                if !server.tiktokenHealthy {
+                    DisclosureGroup("How to install tiktoken") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("This model ships Qwen's reference tokenizer as Python code (trust remote code), and that code imports tiktoken. The app passes --trust-remote-code for it automatically; only the tiktoken package needs installing.")
+                                .font(.caption)
+                            Text("1. Install it into the same Python environment that runs mlx-lm:")
+                                .font(.caption)
+                            codeBlock(title: "bash", code: "python3 -m pip install --upgrade tiktoken")
+                            Text("2. Confirm it imports cleanly:")
+                                .font(.caption)
+                            codeBlock(title: "bash", code: "python3 -c \"import tiktoken; print('tiktoken OK')\"")
+                            Text("3. Back in the app, click \"Check status\" (or reopen the panel) — this row turns green once tiktoken is detected. You can also just click Install above and the app runs step 1 for you.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.top, 4)
+                    }
+                }
+            }
+
             requirementRow(
                 ok: server.hfPath != nil,
                 showAction: server.hfPath == nil,
@@ -873,6 +908,11 @@ struct ContentView: View {
     private var optiqDetail: String {
         if server.optiqHealthy { return "installed — loads OptiQ (4/8-bit + MTP) models" }
         return "not installed — needed to run OptiQ models"
+    }
+
+    private var tiktokenDetail: String {
+        if server.tiktokenHealthy { return "installed — needed by this model's remote-code tokenizer" }
+        return "not installed — needed by this model's remote-code tokenizer"
     }
 
     private var omlxDetail: String {

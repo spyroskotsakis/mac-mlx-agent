@@ -834,6 +834,9 @@ final class ServerController: ObservableObject {
     @Published private(set) var portConflictMessage: String?
     @Published private(set) var mlxLMHealthy: Bool = true
     @Published private(set) var optiqHealthy: Bool = false
+    /// Whether `tiktoken` imports in the discovered Python — needed by the
+    /// Qwen4 oQ-e/affine8 remote-code tokenizers (`requiresTrustRemoteCode`).
+    @Published private(set) var tiktokenHealthy: Bool = false
     @Published private(set) var mlxOutOfMemory: Bool = false
 
     // MARK: - Update checking
@@ -1410,6 +1413,7 @@ final class ServerController: ObservableObject {
         }
         checkMLXLM()
         checkOptiQ()
+        checkTiktoken()
         checkOMLXRuntime()
         startMemorySampling()
     }
@@ -2196,6 +2200,24 @@ final class ServerController: ObservableObject {
         }
     }
 
+    /// Confirms `tiktoken` imports into the discovered Python environment.
+    /// Only meaningful for models with a remote-code tokenizer
+    /// (`ModelProfile.requiresTrustRemoteCode` — the Qwen4 oQ-e/affine8 builds
+    /// and some third-party converts), whose tokenizer code imports it. Off the
+    /// main thread so the UI doesn't stall.
+    func checkTiktoken() {
+        guard let python = resolvePython() else {
+            tiktokenHealthy = false
+            return
+        }
+        DispatchQueue.global(qos: .utility).async {
+            let healthy = Self.tiktokenHealthy(at: python)
+            DispatchQueue.main.async {
+                self.tiktokenHealthy = healthy
+            }
+        }
+    }
+
     /// Probes for an oMLX runtime (a Python with `omlx` installed, via the
     /// user-configured path or the repo-local `.venv-omlx`). Sets
     /// `omlxRuntimeAvailable`; never blocks the MLX workflow. Also probes the
@@ -2302,6 +2324,7 @@ final class ServerController: ObservableObject {
         checkPortConflicts()
         checkMLXLM()
         checkOptiQ()
+        checkTiktoken()
         checkOMLXRuntime()
     }
 
@@ -2312,6 +2335,7 @@ final class ServerController: ObservableObject {
         resolvedExecutable != nil &&
         mlxLMHealthy == true &&
         (!selectedModel.profile.requiresOptiQ || optiqHealthy) &&
+        (!selectedModel.profile.requiresTrustRemoteCode || tiktokenHealthy) &&
         pythonPath != nil &&
         hfPath != nil &&
         modelCached == true &&
@@ -2378,6 +2402,11 @@ final class ServerController: ObservableObject {
         if selectedModel.profile.requiresOptiQ && !optiqHealthy {
             steps.append(.init(title: "mlx-optiq",
                                hint: "Click Install in Requirements — installs the mlx-optiq runtime this OptiQ model needs.",
+                               optional: false))
+        }
+        if selectedModel.profile.requiresTrustRemoteCode && !tiktokenHealthy {
+            steps.append(.init(title: "tiktoken",
+                               hint: "Click Install in Requirements — this model's remote-code tokenizer needs the tiktoken package.",
                                optional: false))
         }
         if !omlxRuntimeAvailable {
@@ -2501,6 +2530,29 @@ final class ServerController: ObservableObject {
             self.isInstalling = false
             self.appendInstallOutput(status == 0 ? "\n[mlx-optiq installed]\n" : "\n[install failed (status \(status))]\n")
             self.checkOptiQ()
+        })
+    }
+
+    /// Installs `tiktoken` into the discovered Python environment — needed by
+    /// the Qwen4 oQ-e/affine8 remote-code tokenizers. Streams output to
+    /// `installOutput`, same as the other one-click installers.
+    func installTiktoken() {
+        guard !isInstalling else { return }
+        guard let python = Self.findPython(executableOverride: executablePath) else {
+            installOutput = "Could not find a Python interpreter to install into.\n"
+            return
+        }
+        isInstalling = true
+        installOutput = ""
+        appendInstallOutput("$ \(python) -m pip install --upgrade tiktoken\n\n")
+        runStreaming(executable: python,
+                     arguments: ["-m", "pip", "install", "--upgrade", "tiktoken"],
+                     sink: { [weak self] in self?.appendInstallOutput($0) },
+                     completion: { [weak self] status in
+            guard let self else { return }
+            self.isInstalling = false
+            self.appendInstallOutput(status == 0 ? "\n[tiktoken installed]\n" : "\n[install failed (status \(status))]\n")
+            self.checkTiktoken()
         })
     }
 
@@ -3955,6 +4007,21 @@ final class ServerController: ObservableObject {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: python)
         proc.arguments = ["-c", "import optiq"]
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            return proc.terminationStatus == 0
+        } catch {
+            return false
+        }
+    }
+
+    private static func tiktokenHealthy(at python: String) -> Bool {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: python)
+        proc.arguments = ["-c", "import tiktoken"]
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = FileHandle.nullDevice
         do {

@@ -6,6 +6,18 @@ The version is bumped in `MLXServer/MLXServer.xcodeproj` (`MARKETING_VERSION`) a
 tagged in git (`vX.Y.Z`); each tag has a matching GitHub release with the built
 app attached.
 
+## [1.35.1] — 2026-12-11
+
+### Added
+
+- **Qwen4 setup UX completes the OptiQ pattern.** Models with a remote-code
+  tokenizer (the Qwen4 oQ-e/affine8 builds and three third-party converts) now
+  get their own **tiktoken** requirements row in the app — health probe,
+  one-click Install, and a "How to install tiktoken" fold-out — shown only when
+  such a model is selected, exactly like the mlx-optiq row for OptiQ models.
+  `isReady` / the setup guide account for it, and `setup.sh --check` reports
+  tiktoken status alongside mlx-optiq.
+
 ## [1.35.0] — 2026-12-11
 
 ### Added

@@ -468,6 +468,7 @@ check_status() {
 
   if "$PYTHON" -c "import mlx_lm" >/dev/null 2>&1; then ok "mlx-lm"; MLXLM_OK=1; else bad "mlx-lm"; MLXLM_OK=0; fi
   if "$PYTHON" -c "import optiq" >/dev/null 2>&1; then ok "mlx-optiq (OptiQ runtime)"; OPTIQ_OK=1; else bad "mlx-optiq (OptiQ runtime)"; OPTIQ_OK=0; fi
+  if "$PYTHON" -c "import tiktoken" >/dev/null 2>&1; then ok "tiktoken (Qwen4 remote-code tokenizers)"; TIKTOKEN_OK=1; else bad "tiktoken (Qwen4 remote-code tokenizers)"; TIKTOKEN_OK=0; fi
   if command -v omlx >/dev/null 2>&1 || [[ -x "$HOME/.omlx/bin/omlx" ]]; then ok "oMLX"; OMLX_OK=1; else warn "oMLX not installed (optional — brew tap jundot/omlx https://github.com/jundot/omlx && brew install jundot/omlx/omlx, or the DMG from github.com/jundot/omlx/releases)"; OMLX_OK=0; fi
   if find_hf; then ok "hf (huggingface_hub) → $HF_BIN"; HF_OK=1; else bad "hf (huggingface_hub)"; HF_OK=0; fi
   if "$PYTHON" -c "import uvicorn, fastapi" >/dev/null 2>&1; then ok "uvicorn + fastapi"; UVICORN_OK=1; else bad "uvicorn + fastapi"; UVICORN_OK=0; fi
@@ -479,7 +480,7 @@ check_status() {
 
 # --- installers ----------------------------------------------------------------
 install_python_pkgs() {
-  if [[ "${MLXLM_OK:-0}" -eq 1 && "${HF_OK:-0}" -eq 1 && "${UVICORN_OK:-0}" -eq 1 && "${OPTIQ_OK:-0}" -eq 1 ]]; then
+  if [[ "${MLXLM_OK:-0}" -eq 1 && "${HF_OK:-0}" -eq 1 && "${UVICORN_OK:-0}" -eq 1 && "${OPTIQ_OK:-0}" -eq 1 && "${TIKTOKEN_OK:-0}" -eq 1 ]]; then
     ok "Python packages already installed — nothing to do."
     return 0
   fi
@@ -491,6 +492,7 @@ install_python_pkgs() {
   ok "Python packages installed."
   "$PYTHON" -c "import mlx_lm" >/dev/null 2>&1 && MLXLM_OK=1 || MLXLM_OK=0
   "$PYTHON" -c "import optiq" >/dev/null 2>&1 && OPTIQ_OK=1 || OPTIQ_OK=0
+  "$PYTHON" -c "import tiktoken" >/dev/null 2>&1 && TIKTOKEN_OK=1 || TIKTOKEN_OK=0
   "$PYTHON" -c "import uvicorn, fastapi" >/dev/null 2>&1 && UVICORN_OK=1 || UVICORN_OK=0
   find_hf && HF_OK=1 || HF_OK=0
 }
