@@ -1,0 +1,144 @@
+# Kaggle Backend — Implementation Plan
+
+Branch: `feat/kaggle-backend` (off `main` @ v1.35.1, `2ecbd37`). Phases A–L,
+build after each phase, atomic commit per surface, push as phases complete.
+**No merge to `main`** until the automated suite passes AND the operator
+completes their own manual end-to-end testing and explicitly approves.
+
+Spec: `docs/kaggle-backend-tech-brief.md`. Mission:
+`docs/kaggle-backend-implementation-prompt.md`. House style:
+`docs/oMLX-Implementation-Research/PLAN.md`.
+
+## Pre-seeded decisions (brief §20 — adopted, recorded)
+
+| Question | Decision |
+|---|---|
+| Auth v1 | Kaggle CLI browser login (`kaggle auth login`) + manual `KGAT…` token → Keychain service `com.mlserver.kaggle`, account `api-token`. OAuth PKCE deferred (needs a client ID from Kaggle); nothing implemented for it. |
+| Transport | `KaggleTransport` protocol + **FilePollTransport complete**; `JupyterTransport` skeleton behind the same protocol, gated on live verification (L4). Never simulate streaming. |
+| Manifest v1 | `Qwen/Qwen3-4B`, `Qwen/Qwen3-8B` (baseline), `Qwen/Qwen3-14B` (4-bit). Existing tag vocabulary. **No Qwen4 code paths.** |
+| Adapter port | **8001**, key-less local contract (only oMLX/oMLX-M5 require a key). |
+| Quota | 7-day rolling window, UTC, cap **30 h** (configurable), hard stop **ON**, warnings 80 % / 95 %. |
+| Session | private notebook `{username}/mlserver-inference`, `enable_internet=true` (HF downloads), T4×2 shape. |
+
+## Deduplication analysis (required before any refactor)
+
+**Duplication inventory (current):** none introduced by this feature. One
+`ServerController` keeps owning all backends; the Kaggle adapter is a
+**subprocess**, not a second controller. No existing function is forked.
+
+**Why the current shape could block sharing:** `start()` hard-wires local
+concepts — the `modelIsCached` gate (`:1607` flow), `memorySafetyBlock()`, and
+a local model-serving command. A naive Kaggle implementation would fork
+`start()` into a near-identical second function with a second health poll.
+
+**Blast radius (all additive or one-line parameterizations; zero behavior
+change when `backend != .kaggle`):**
+
+| Area | Anchor (verified on `2ecbd37`) | Change |
+|---|---|---|
+| `Backend` enum | `ServerController.swift:146` | + `case kaggle` |
+| `serverPort` / `requiresAPIKey` | `:160` / `:163` | per-case switch (kaggle → 8001 / false) |
+| `resolveBackend` | `:1115` | accept `"kaggle"` (no downgrade) |
+| `Keys` | `:1007` region | + `kaggleModel`, `kaggleAUPAcknowledged` |
+| `activePort` | `:1084` | per-backend (mlx → `port`, omlx/omlxM5 → 8000, kaggle → 8001) |
+| `start()` | `:1607` | third launch branch (adapter subprocess); local gates skipped for `.kaggle`, replaced by adapter-side gates |
+| `stop()` / quit / confirm-exit / process-tree | `:1747` / `:1832` / `:1818` / `:1864` | **reused unchanged** |
+| `switchBackend(to:)` | `:1777` | works via `activePort`; rollback applies |
+| `killAllServers()` | `:1427` | + one command-line pattern (`kaggle_adapter`) |
+| `beginHealthPoll()` / `isServerUp()` | `:1925` / `:3695` | **unchanged** — poll `activePort`; adapter answers `GET /v1/models` |
+| config writers / auto-sync / port-mismatch | — | **unchanged** — already read `activePort` |
+| health-flag pattern | `mlxLMHealthy` / `optiqHealthy` | mirrored: `kaggleAdapterHealthy` / `kaggleRuntimeAvailable` |
+| `ContentView` picker | `:1400-1413` | + one segment; Kaggle section mirrors oMLX requirements section |
+| model selection | `:1452` | second key + second manifest list when `.kaggle`; remote repos never enter `availableModels` |
+| memory guard | `:1135` | **untouched** for local backends; skipped for `.kaggle` (remote VRAM preflight in adapter) |
+| `setup.sh` | `check_status` / `--backend` / state file | + kaggle venv line, `kaggle` accepted, same persist mechanism |
+| `start_server.sh` | normalize `:36-38` | + `kaggle`; dispatch starts adapter, polls 8001, persists |
+
+**Behavior-preservation plan:** the adapter's local HTTP contract is the same
+OpenAI shape `mlx_lm.server` exposes (`GET /v1/models`,
+`POST /v1/chat/completions` with the §9.4 reasoning contract), so every
+consumer written against `activePort` keeps working. Regression scenarios
+1–5 prove MLX/oMLX stay byte-identical (config-writer diff included).
+
+**No refactor is performed beyond the parameterizations above.** The shared
+lifecycle stays implemented once; nothing is copy-pasted into a second
+controller.
+
+## Phases
+
+- **A — Foundation (app):** `Backend.kaggle`, per-case port/key,
+  `resolveBackend`, `Keys.kaggleModel`/`kaggleAUPAcknowledged`, `activePort`,
+  `start()` adapter branch with parameterized gates, `killAllServers()`
+  pattern, picker segment (disabled + hint when venv absent), minimal adapter
+  serving static `GET /v1/models` from the manifest. Gate: Debug build +
+  `bash -n`.
+- **B — Installer:** venv + `requirements.lock` + `flock` install lock;
+  `kaggle.sh setup|auth|doctor|models|status|repair|uninstall`;
+  `installation.json`; shared state dir. Gate: fresh install → `doctor`
+  all-green on this Mac.
+- **C — Auth:** Keychain read/write, `kaggle auth login` wrapper, KGAT path,
+  401 → `AUTH_EXPIRED`, log redaction. Gate: doctor with dummy token; grep
+  state/logs/argv → no secret.
+- **D — Session (MCP client):** direct HTTPS JSON-RPC to Kaggle MCP
+  (create/status/cancel/info/save), Operation polling with backoff,
+  `session.json`, state mapping, termination → best-effort cancel. Gate:
+  table-driven tests against mock MCP responses.
+- **E — Remote runtime:** notebook template, `protocol.py` envelopes/events
+  (`request_id`/`seq`), all operations, `discover_hardware()`, Qwen3 NF4
+  loader, reasoning contract (§9.4). Testable with a stub model (no local
+  torch). Gate: `py_compile` + stub-model unit tests.
+- **F — Transport:** `KaggleTransport` protocol, `FilePollTransport` complete
+  (429-aware backoff), `JupyterTransport` skeleton + `transport.mode=file_poll`
+  flag; streaming honesty. Gate: file-poll round-trip vs mock output files;
+  non-streaming + "Claude Code unavailable" assertions.
+- **G — Quota:** `QuotaTracker` + `usage.json` ledger, rolling 7-day UTC,
+  remaining + projection, 80/95 % warnings, hard stop ON, crash idempotency.
+  Gate: simulated-clock tests (create/cancel/expire/double-record).
+- **H — CLI:** `setup.sh --backend kaggle`, `start_server.sh` dispatch
+  (adapter → health poll 8001 → persist), `kaggle.sh` full wiring incl.
+  `status` quota output. Gate: `bash -n` + `kaggle.sh status` vs mock adapter.
+- **I — GUI:** Kaggle section (status, Install/Connect, quota ring,
+  remaining-hours, Verify-on-Kaggle link), manifest picker on `.kaggle`, AUP
+  gate, live runtime info via log/status. Gate: build + UI smoke vs mock
+  adapter.
+- **J — Integrations:** OpenCode config on 8001 key-less via existing
+  writers; Anthropic↔OpenAI tool conversion in adapter; Claude Code only if
+  transport genuinely streams (else explicit unavailable state). Gate: curl
+  suite vs mock adapter (chat, tools, reasoning, non-streaming, errors).
+- **K — Docs:** README Backends subsection (experimental, free quota, AUP),
+  CHANGELOG. Model table / installer / Gatekeeper untouched.
+- **L — Regression + audit:** full scenario suite on a fresh clone;
+  parallelized verification; merged real output.
+
+## Build gates (after A, E, I, and any Swift change)
+
+```bash
+cd MLXServer && xcodebuild -project MLXServer.xcodeproj -scheme MLXServer \
+  -configuration Debug build        # zero errors
+bash -n setup.sh start_server.sh kaggle.sh
+python3 -m py_compile <changed adapter/runtime files>
+```
+
+## Progress
+
+- [ ] A — Foundation (app)
+- [ ] B — Installer
+- [ ] C — Auth
+- [ ] D — Session (MCP client)
+- [ ] E — Remote runtime
+- [ ] F — Transport
+- [ ] G — Quota
+- [ ] H — CLI
+- [ ] I — GUI
+- [ ] J — Integrations
+- [ ] K — Docs
+- [ ] L — Regression + audit
+
+## Live-Kaggle gates (blocked-on-user — operator's account required)
+
+- L1 real session create/poll/cancel + hardware discovery (dual T4)
+- L2 Qwen3-8B real download/load/generation incl. thinking split
+- L3 quota reconciliation vs Kaggle settings page
+- L4 Jupyter-transport verification (programmatic connection URL? real
+  incremental output? independent cancel?). Until L4 passes, file-poll is the
+  active transport.
