@@ -148,8 +148,13 @@ class _LiveSessionHandle:
 
 
 def _kaggle_username() -> str | None:
-    p = Path.home() / ".kaggle" / "kaggle.json"
-    try:
-        return json.loads(p.read_text()).get("username")
-    except (OSError, json.JSONDecodeError):
-        return None
+    # Classic CLI config first, then the OAuth credentials cache (browser login).
+    for name in ("kaggle.json", "credentials.json"):
+        p = Path.home() / ".kaggle" / name
+        try:
+            username = json.loads(p.read_text()).get("username")
+            if username:
+                return username
+        except (OSError, json.JSONDecodeError):
+            continue
+    return None

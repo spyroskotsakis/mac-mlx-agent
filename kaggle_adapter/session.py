@@ -91,7 +91,11 @@ class SessionManager:
 
         on_progress(f"Creating Kaggle session ({DEFAULT_SHAPE}, internet enabled)…")
         created = self.client.create_notebook_session(slug, machine_shape=DEFAULT_SHAPE)
-        session_id = created.get("kernel_session_id") or created.get("id")
+        # Live shape: {name: "operations/create-kernel-session/<id>",
+        #              metadata: {kernelSessionId: <id>}}.
+        session_id = (created.get("metadata") or {}).get("kernelSessionId")
+        if session_id is None:
+            session_id = created.get("kernel_session_id") or created.get("id")
         self._write(kernel_session_id=session_id)
         if self.quota is not None:
             self.quota.attach_session_id(session_id)

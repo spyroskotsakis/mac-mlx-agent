@@ -137,43 +137,70 @@ class McpClient:
                     return {"text": block.get("text", "")}
         return result
 
-    # --- documented operations (brief §7) ---
+    # --- Kaggle MCP operations (verified against the live tools/list schemas) ---
+    # Every tool wraps its arguments in a `request` object with camelCase fields
+    # and protobuf-style `hasX` flags for optional values.
+
+    @staticmethod
+    def _req(**fields) -> dict:
+        return {"request": fields}
 
     def create_notebook_session(self, slug: str, machine_shape: str = "T4x2",
                                 docker_image: str | None = None) -> dict:
-        args = {
-            "slug": slug, "language": "python", "kernel_type": "notebook",
-            "machine_shape": machine_shape, "enable_internet": True,
+        req = {
+            "slug": slug,
+            "language": "python", "hasLanguage": True,
+            "kernelType": "notebook", "hasKernelType": True,
+            "machineShape": machine_shape, "hasMachineShape": True,
+            "enableInternet": True, "hasEnableInternet": True,
         }
         if docker_image:
-            args["docker_image"] = docker_image
-        return self.call_tool("create_notebook_session", args)
+            req["dockerImage"] = docker_image
+            req["hasDockerImage"] = True
+        return self.call_tool("create_notebook_session", self._req(**req))
 
     def get_notebook_session_status(self, user_name: str, kernel_slug: str) -> dict:
-        return self.call_tool("get_notebook_session_status",
-                              {"user_name": user_name, "kernel_slug": kernel_slug})
+        return self.call_tool("get_notebook_session_status", self._req(
+            userName=user_name, hasUserName=True,
+            kernelSlug=kernel_slug, hasKernelSlug=True))
 
     def cancel_notebook_session(self, kernel_session_id: int) -> dict:
         return self.call_tool("cancel_notebook_session",
-                              {"kernel_session_id": kernel_session_id})
+                              self._req(kernelSessionId=int(kernel_session_id)))
 
     def get_notebook_info(self, user_name: str, kernel_slug: str) -> dict:
-        return self.call_tool("get_notebook_info",
-                              {"user_name": user_name, "kernel_slug": kernel_slug})
+        return self.call_tool("get_notebook_info", self._req(
+            userName=user_name, hasUserName=True,
+            kernelSlug=kernel_slug, hasKernelSlug=True))
 
-    def save_notebook(self, slug: str, text: str, machine_shape: str = "T4x2") -> dict:
-        return self.call_tool("save_notebook", {
-            "slug": slug, "text": text, "is_private": True,
-            "machine_shape": machine_shape, "enable_internet": True,
-        })
+    def save_notebook(self, slug: str, text: str, machine_shape: str = "T4x2",
+                      title: str = "mlserver-inference") -> dict:
+        return self.call_tool("save_notebook", self._req(
+            slug=slug, hasSlug=True,
+            newTitle=title, hasNewTitle=True,
+            text=text, hasText=True,
+            language="python", hasLanguage=True,
+            kernelType="notebook", hasKernelType=True,
+            isPrivate=True, hasIsPrivate=True,
+            enableGpu=True, hasEnableGpu=True,
+            enableInternet=True, hasEnableInternet=True,
+            machineShape=machine_shape, hasMachineShape=True))
 
     def list_notebook_session_output(self, kernel_session_id: int) -> dict:
         return self.call_tool("list_notebook_session_output",
-                              {"kernel_session_id": kernel_session_id})
+                              self._req(kernelSessionId=int(kernel_session_id)))
 
     def download_notebook_output_zip(self, kernel_session_id: int) -> dict:
         return self.call_tool("download_notebook_output_zip",
-                              {"kernel_session_id": kernel_session_id})
+                              self._req(kernelSessionId=int(kernel_session_id)))
+
+    def get_accelerator_quota(self) -> dict:
+        """Real Kaggle GPU/TPU quota (live L3 reconciliation source)."""
+        return self.call_tool("get_accelerator_quota", self._req())
+
+    def get_user_profile(self, user_name: str) -> dict:
+        return self.call_tool("get_user_profile", self._req(
+            userName=user_name, hasUserName=True))
 
 
 # Session status values documented by Kaggle (brief §7).
