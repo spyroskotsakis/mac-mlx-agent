@@ -13,6 +13,8 @@
 		ABCDEFABCDEF000000000019 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABCDEFABCDEF000000000018 /* main.swift */; };
 		ABCDEFABCDEF000000000017 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = ABCDEFABCDEF000000000016 /* Assets.xcassets */; };
 		ABCDEFABCDEF000000000021 /* mlx_qwen4 in Resources */ = {isa = PBXBuildFile; fileRef = ABCDEFABCDEF000000000020 /* mlx_qwen4 */; };
+		ABCDEFABCDEF000000000023 /* kaggle_adapter in Resources */ = {isa = PBXBuildFile; fileRef = ABCDEFABCDEF000000000022 /* kaggle_adapter */; };
+		ABCDEFABCDEF000000000025 /* notebooks in Resources */ = {isa = PBXBuildFile; fileRef = ABCDEFABCDEF000000000024 /* notebooks */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -23,6 +25,8 @@
 		ABCDEFABCDEF000000000018 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		ABCDEFABCDEF000000000016 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		ABCDEFABCDEF000000000020 /* mlx_qwen4 */ = {isa = PBXFileReference; lastKnownFileType = folder; name = mlx_qwen4; path = ../../mlx_qwen4; sourceTree = "<group>"; };
+		ABCDEFABCDEF000000000022 /* kaggle_adapter */ = {isa = PBXFileReference; lastKnownFileType = folder; name = kaggle_adapter; path = ../../kaggle_adapter; sourceTree = "<group>"; };
+		ABCDEFABCDEF000000000024 /* notebooks */ = {isa = PBXFileReference; lastKnownFileType = folder; name = notebooks; path = ../../notebooks; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -61,6 +65,8 @@
 				ABCDEFABCDEF000000000018 /* main.swift */,
 				ABCDEFABCDEF000000000016 /* Assets.xcassets */,
 				ABCDEFABCDEF000000000020 /* mlx_qwen4 */,
+				ABCDEFABCDEF000000000022 /* kaggle_adapter */,
+				ABCDEFABCDEF000000000024 /* notebooks */,
 			);
 			path = MLXServer;
 			sourceTree = "<group>";
@@ -125,6 +131,8 @@
 			files = (
 				ABCDEFABCDEF000000000017 /* Assets.xcassets in Resources */,
 				ABCDEFABCDEF000000000021 /* mlx_qwen4 in Resources */,
+				ABCDEFABCDEF000000000023 /* kaggle_adapter in Resources */,
+				ABCDEFABCDEF000000000025 /* notebooks in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

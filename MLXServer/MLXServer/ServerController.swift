@@ -1100,6 +1100,7 @@ final class ServerController: ObservableObject {
         // not survive a relaunch: clamp it before the app can start the server.
         clampConcurrentRequestsForSelectedModel()
         clampContextForSelectedModel()
+        loadKaggleManifest()
     }
 
     // MARK: - UI helpers
@@ -1456,6 +1457,7 @@ final class ServerController: ObservableObject {
         checkTiktoken()
         checkOMLXRuntime()
         checkKaggleRuntime()
+        if backend == .kaggle { refreshKaggleStatus() }
         startMemorySampling()
     }
 
@@ -1983,10 +1985,11 @@ final class ServerController: ObservableObject {
     }
 
     /// Runs a tool synchronously and returns its stdout ("" on failure).
-    private static func runTool(_ path: String, _ arguments: [String]) -> String {
+    private static func runTool(_ path: String, _ arguments: [String], environment: [String: String]? = nil) -> String {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: path)
         proc.arguments = arguments
+        if let environment { proc.environment = environment }
         let pipe = Pipe()
         proc.standardOutput = pipe
         proc.standardError = FileHandle.nullDevice
@@ -2418,6 +2421,221 @@ final class ServerController: ObservableObject {
         }
     }
 
+    // MARK: - Kaggle GUI surface (manifest picker, status, install/connect)
+
+    /// One remote-manifest entry. Separate from ModelOption/availableModels:
+    /// these are upstream Transformers repos, never loaded locally.
+    struct KaggleModel: Identifiable, Hashable {
+        let repoID: String
+        let displayName: String
+        let params: String
+        let tag: String
+        let summary: String
+        let maxContext: Int
+        let minVRAMGB: Double
+        let minGPUs: Int
+        var id: String { repoID }
+        var hfURL: URL { URL(string: "https://huggingface.co/\(repoID)")! }
+    }
+
+    /// Parsed `kaggle_adapter.status --json` — the SAME numbers the CLI prints
+    /// (both come from QuotaTracker.summary), so GUI and CLI never disagree.
+    struct KaggleStatus {
+        var sessionState: String?
+        var sessionModel: String?
+        var gpuCount: Int?
+        var kernelSessionID: Int?
+        var usedHours: Double = 0
+        var capHours: Double = 30
+        var remainingHours: Double = 30
+        var percentUsed: Double = 0
+        var warnings: [Int] = []
+        var exhausted = false
+        var hardStop = true
+        var streaming = false
+        var claudeCodeAvailable = false
+        var mock = false
+        var lastSessionMinutes: Double?
+        var lastRequestTokens: Int?
+    }
+
+    @Published private(set) var kaggleModels: [KaggleModel] = []
+    @Published private(set) var kaggleStatus: KaggleStatus?
+    @Published private(set) var kaggleInstallOutput: String = ""
+    @Published private(set) var isKaggleInstalling = false
+    private static var kaggleStatusProbeInFlight = false
+
+    var selectedKaggleEntry: KaggleModel? {
+        kaggleModels.first(where: { $0.repoID == kaggleModel }) ?? kaggleModels.first
+    }
+
+    /// Loads the remote manifest: state-dir copy first (installer-refreshable),
+    /// then the copy bundled as an app resource.
+    func loadKaggleManifest() {
+        var path = Self.kaggleStateDir + "/manifests/models.json"
+        if !FileManager.default.fileExists(atPath: path) {
+            guard let res = Bundle.main.resourceURL?.path else { return }
+            path = res + "/kaggle_adapter/manifests/models.json"
+        }
+        guard let data = FileManager.default.contents(atPath: path),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let models = json["models"] as? [[String: Any]] else { return }
+        kaggleModels = models.compactMap { m in
+            guard let repo = m["repoID"] as? String, let name = m["displayName"] as? String else { return nil }
+            return KaggleModel(
+                repoID: repo, displayName: name,
+                params: m["params"] as? String ?? "",
+                tag: m["tag"] as? String ?? "Chat",
+                summary: m["summary"] as? String ?? "",
+                maxContext: m["maxContext"] as? Int ?? 32768,
+                minVRAMGB: (m["minVRAMGB"] as? NSNumber)?.doubleValue ?? 0,
+                minGPUs: m["minGPUs"] as? Int ?? 1)
+        }
+        if !kaggleModels.contains(where: { $0.repoID == kaggleModel }), let first = kaggleModels.first {
+            kaggleModel = first.repoID
+        }
+    }
+
+    /// Polls the adapter's status via the venv Python (same code path as
+    /// `kaggle.sh status`). Background + guarded; never blocks the UI.
+    func refreshKaggleStatus() {
+        loadKaggleManifest()
+        let python = Self.kaggleVenvPython
+        guard FileManager.default.isExecutableFile(atPath: python),
+              !Self.kaggleStatusProbeInFlight else { return }
+        Self.kaggleStatusProbeInFlight = true
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            var status: KaggleStatus?
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: python)
+            proc.arguments = ["-m", "kaggle_adapter.status", "--json", "--state", Self.kaggleStateDir]
+            var env = ProcessInfo.processInfo.environment
+            env["PYTHONPATH"] = Self.kaggleStateDir + "/runtime"
+            proc.environment = env
+            let pipe = Pipe()
+            proc.standardOutput = pipe
+            proc.standardError = FileHandle.nullDevice
+            do {
+                try proc.run()
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                proc.waitUntilExit()
+                if proc.terminationStatus == 0,
+                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    var s = KaggleStatus()
+                    if let sess = json["session"] as? [String: Any] {
+                        s.sessionState = sess["state"] as? String
+                        s.sessionModel = sess["model"] as? String
+                        s.gpuCount = sess["gpu_count"] as? Int
+                        s.kernelSessionID = sess["kernel_session_id"] as? Int
+                    }
+                    if let q = json["quota"] as? [String: Any] {
+                        s.usedHours = (q["used_hours"] as? NSNumber)?.doubleValue ?? 0
+                        s.capHours = (q["cap_hours"] as? NSNumber)?.doubleValue ?? 30
+                        s.remainingHours = (q["remaining_hours"] as? NSNumber)?.doubleValue ?? 0
+                        s.percentUsed = (q["percent_used"] as? NSNumber)?.doubleValue ?? 0
+                        s.warnings = q["warnings"] as? [Int] ?? []
+                        s.exhausted = q["exhausted"] as? Bool ?? false
+                        s.hardStop = q["hard_stop"] as? Bool ?? true
+                        s.lastSessionMinutes = (q["last_session_minutes"] as? NSNumber)?.doubleValue
+                        s.lastRequestTokens = q["last_request_tokens"] as? Int
+                    }
+                    status = s
+                }
+            } catch {
+                status = nil
+            }
+            DispatchQueue.main.async {
+                Self.kaggleStatusProbeInFlight = false
+                self?.kaggleStatus = status
+            }
+        }
+    }
+
+    /// One-click install: runs the bundled adapter's installer with the managed
+    /// Python (same install.py the CLI uses), streaming output to the panel.
+    func installKaggle() {
+        guard !isKaggleInstalling else { return }
+        guard let python = resolvePython() else {
+            kaggleInstallOutput = "Python not found — install Python 3 first.\n"
+            return
+        }
+        guard let res = Bundle.main.resourceURL?.path,
+              FileManager.default.fileExists(atPath: res + "/kaggle_adapter/install.py") else {
+            kaggleInstallOutput = "Kaggle installer resource missing from the app bundle — reinstall the app.\n"
+            return
+        }
+        isKaggleInstalling = true
+        kaggleInstallOutput = ""
+        appendKaggleInstall("$ \(python) -m kaggle_adapter.install setup --repo \(res) --state \(Self.kaggleStateDir)\n\n")
+        var env = ProcessInfo.processInfo.environment
+        env["PYTHONPATH"] = res
+        runStreaming(executable: python,
+                     arguments: ["-m", "kaggle_adapter.install", "setup", "--repo", res, "--state", Self.kaggleStateDir],
+                     environment: env,
+                     sink: { [weak self] in self?.appendKaggleInstall($0) },
+                     completion: { [weak self] status in
+            guard let self else { return }
+            self.isKaggleInstalling = false
+            self.appendKaggleInstall(status == 0 ? "\n[Kaggle runtime installed]\n" : "\n[install failed (status \(status))]\n")
+            self.checkKaggleRuntime()
+            self.refreshKaggleStatus()
+        })
+    }
+
+    private func appendKaggleInstall(_ text: String) {
+        kaggleInstallOutput += text
+    }
+
+    /// Stores a pasted KGAT token in the Keychain via the adapter's stdin path
+    /// (the token never appears in argv). Returns success.
+    func connectKaggle(token: String) -> Bool {
+        guard let python = resolvePython() else { return false }
+        let res = Bundle.main.resourceURL?.path ?? ""
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: python)
+        proc.arguments = ["-m", "kaggle_adapter.auth", "set-token", "--state", Self.kaggleStateDir]
+        var env = ProcessInfo.processInfo.environment
+        env["PYTHONPATH"] = res + ":" + Self.kaggleStateDir + "/runtime"
+        proc.environment = env
+        let inPipe = Pipe(), outPipe = Pipe()
+        proc.standardInput = inPipe
+        proc.standardOutput = outPipe
+        proc.standardError = FileHandle.nullDevice
+        do {
+            try proc.run()
+            inPipe.fileHandleForWriting.write((token + "\n").data(using: .utf8)!)
+            inPipe.fileHandleForWriting.closeFile()
+            let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+            proc.waitUntilExit()
+            let ok = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["ok"] as? Bool ?? false
+            refreshKaggleStatus()
+            return ok && proc.terminationStatus == 0
+        } catch {
+            return false
+        }
+    }
+
+    /// Guided browser OAuth via the official Kaggle CLI in the venv.
+    func kaggleBrowserLogin() {
+        let cli = Self.kaggleStateDir + "/venv/bin/kaggle"
+        guard FileManager.default.isExecutableFile(atPath: cli) else {
+            kaggleInstallOutput = "Kaggle CLI not found — install the runtime first.\n"
+            return
+        }
+        appendKaggleInstall("$ \(cli) auth login\n\n")
+        runStreaming(executable: cli, arguments: ["auth", "login"],
+                     sink: { [weak self] in self?.appendKaggleInstall($0) },
+                     completion: { [weak self] _ in
+            // import the cached OAuth token into the Keychain
+            guard let self, let python = self.resolvePython() else { return }
+            let res = Bundle.main.resourceURL?.path ?? ""
+            var env = ProcessInfo.processInfo.environment
+            env["PYTHONPATH"] = res + ":" + Self.kaggleStateDir + "/runtime"
+            _ = Self.runTool(python, ["-m", "kaggle_adapter.auth", "import", "--state", Self.kaggleStateDir], environment: env)
+            self.refreshKaggleStatus()
+        })
+    }
+
     /// Resolves the `omlx` CLI (nil if none — install via Homebrew/DMG).
     func resolveOMLXCLI() -> String? {
         var candidates: [String] = []
@@ -2481,6 +2699,7 @@ final class ServerController: ObservableObject {
         checkTiktoken()
         checkOMLXRuntime()
         checkKaggleRuntime()
+        if backend == .kaggle { refreshKaggleStatus() }
     }
 
     /// Whether every prerequisite is met: mlx-lm installed, the selected model

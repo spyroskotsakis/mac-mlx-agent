@@ -154,8 +154,8 @@ def doctor_checks(paths: StatePaths) -> list[dict]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="kaggle_adapter.auth")
-    parser.add_argument("command", choices=["login", "token", "import", "logout", "status"],
-                        help="login=browser OAuth, token=paste KGAT, import=existing creds, status=show")
+    parser.add_argument("command", choices=["login", "token", "set-token", "import", "logout", "status"],
+                        help="login=browser OAuth, token=paste KGAT (tty), set-token=read one line from stdin (GUI), import=existing creds, status=show")
     parser.add_argument("--state", default=None)
     args = parser.parse_args(argv)
     paths = resolve_state_dir(args.state)
@@ -170,6 +170,10 @@ def main(argv: list[str] | None = None) -> int:
             result = {"ok": False, "error": "Cancelled."}
         else:
             result = store_manual_token(paths, token)
+    elif args.command == "set-token":
+        # GUI path: the token arrives on stdin, never in argv.
+        token = sys.stdin.readline().strip()
+        result = store_manual_token(paths, token) if token else {"ok": False, "error": "Empty token on stdin."}
     elif args.command == "import":
         result = import_existing(paths)
     elif args.command == "logout":

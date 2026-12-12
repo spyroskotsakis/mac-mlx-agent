@@ -129,7 +129,7 @@ python3 -m py_compile <changed adapter/runtime files>
 - [x] F — Transport
 - [x] G — Quota
 - [x] H — CLI
-- [ ] I — GUI
+- [x] I — GUI
 - [ ] J — Integrations
 - [ ] K — Docs
 - [ ] L — Regression + audit

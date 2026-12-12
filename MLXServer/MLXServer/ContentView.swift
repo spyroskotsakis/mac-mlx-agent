@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 struct ContentView: View {
     @ObservedObject var server: ServerController
     @State private var showManualConfig = false
+    @State private var kaggleTokenInput = ""
+    @State private var kaggleConnectResult = ""
     @State private var showManualClaudeCode = false
     @State private var showManualLitellm = false
     @State private var fieldInfo: FieldInfo?
@@ -1437,50 +1439,94 @@ struct ContentView: View {
                     .font(.caption)
                     .foregroundStyle(.orange)
             }
+            if server.backend == .kaggle {
+                kaggleSection
+            }
 
             Divider()
 
             Text("Model").font(.subheadline).foregroundStyle(.secondary)
-            Picker("Model", selection: $server.selectedModel) {
-                ForEach(ServerController.availableModels) { model in
-                    HStack(spacing: 4) {
-                        Text("\(model.displayName) — \(model.params)")
-                        if server.isModelDownloaded(model.repoID) {
-                            Image(systemName: "arrow.down.circle.fill")
-                                .foregroundStyle(.green)
-                                .font(.caption)
+            if server.backend == .kaggle {
+                Picker("Model", selection: $server.kaggleModel) {
+                    ForEach(server.kaggleModels) { model in
+                        Text("\(model.displayName) — \(model.params)").tag(model.repoID)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .disabled(!server.canSwitchModel || server.isInstalling)
+                .onChange(of: server.kaggleModel) { _, _ in
+                    server.writeKaggleConfig()
+                    server.refreshKaggleStatus()
+                }
+
+                if let entry = server.selectedKaggleEntry {
+                    Text("Parameters: \(entry.params) · needs \(Int(entry.minVRAMGB)) GB VRAM / \(entry.minGPUs) GPU(s)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(entry.summary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    FlowLayout(spacing: 6) {
+                        ForEach([entry.tag, "Remote GPU", "\(entry.maxContext / 1000)K ctx"], id: \.self) { tag in
+                            Text("#\(tag)")
+                                .font(.caption2.weight(.medium))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Capsule().fill(Color.accentColor.opacity(0.14)))
+                                .foregroundStyle(.tint)
                         }
                     }
-                    .tag(model)
+                    Link(destination: entry.hfURL) {
+                        Label("View on Hugging Face", systemImage: "arrow.up.right.square")
+                            .font(.caption)
+                    }
                 }
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .disabled(!server.canSwitchModel || server.isInstalling)
-
-            Text("Parameters: \(server.selectedModel.params)")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.primary)
-
-            Text(server.selectedModel.summary)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            FlowLayout(spacing: 6) {
-                ForEach(server.selectedModel.highlights, id: \.self) { tag in
-                    Text("#\(tag)")
-                        .font(.caption2.weight(.medium))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(Color.accentColor.opacity(0.14)))
-                        .foregroundStyle(.tint)
+            } else {
+                Picker("Model", selection: $server.selectedModel) {
+                    ForEach(ServerController.availableModels) { model in
+                        HStack(spacing: 4) {
+                            Text("\(model.displayName) — \(model.params)")
+                            if server.isModelDownloaded(model.repoID) {
+                                Image(systemName: "arrow.down.circle.fill")
+                                    .foregroundStyle(.green)
+                                    .font(.caption)
+                            }
+                        }
+                        .tag(model)
+                    }
                 }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .disabled(!server.canSwitchModel || server.isInstalling)
             }
 
-            Link(destination: server.selectedModel.hfURL) {
-                Label("View on Hugging Face", systemImage: "arrow.up.right.square")
+            if server.backend != .kaggle {
+                Text("Parameters: \(server.selectedModel.params)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary)
+
+                Text(server.selectedModel.summary)
                     .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                FlowLayout(spacing: 6) {
+                    ForEach(server.selectedModel.highlights, id: \.self) { tag in
+                        Text("#\(tag)")
+                            .font(.caption2.weight(.medium))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Color.accentColor.opacity(0.14)))
+                            .foregroundStyle(.tint)
+                    }
+                }
+
+                Link(destination: server.selectedModel.hfURL) {
+                    Label("View on Hugging Face", systemImage: "arrow.up.right.square")
+                        .font(.caption)
+                }
             }
 
             Text("Stop the server before switching models.")
@@ -1499,6 +1545,145 @@ struct ContentView: View {
             .tint(.red)
             .disabled(server.isInstalling || !server.canSwitchModel)
         }
+    }
+
+    /// Kaggle backend section — mirrors the oMLX requirements pattern: status
+    /// rows, Install/Connect, quota ring, AUP gate, Verify-on-Kaggle link.
+    private var kaggleSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Kaggle (remote GPU)").font(.subheadline).foregroundStyle(.secondary)
+
+            requirementRow(
+                ok: server.kaggleRuntimeAvailable,
+                showAction: !server.kaggleRuntimeAvailable,
+                title: "Kaggle adapter runtime",
+                detail: server.kaggleRuntimeAvailable
+                    ? "installed — venv + adapter in the shared state dir"
+                    : "not installed — isolated venv with the pinned adapter deps",
+                buttonTitle: "Install",
+                action: { server.installKaggle() }
+            )
+            if server.isKaggleInstalling || !server.kaggleInstallOutput.isEmpty {
+                ScrollView {
+                    Text(server.kaggleInstallOutput)
+                        .font(.system(.caption, design: .monospaced))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                }
+                .frame(height: 90)
+            }
+
+            requirementRow(
+                ok: server.kaggleStatus != nil,
+                showAction: false,
+                title: "Kaggle account",
+                detail: kaggleAuthDetail,
+                buttonTitle: "Connect",
+                action: {}
+            )
+            HStack(spacing: 8) {
+                SecureField("Paste KGAT… token", text: $kaggleTokenInput)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.caption)
+                Button("Save to Keychain") {
+                    let token = kaggleTokenInput
+                    kaggleTokenInput = ""
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        let ok = server.connectKaggle(token: token)
+                        DispatchQueue.main.async {
+                            kaggleConnectResult = ok ? "Token stored in Keychain." : "Token rejected — paste the full KGAT… token."
+                        }
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(kaggleTokenInput.isEmpty)
+            }
+            HStack(spacing: 8) {
+                Button("Browser login") { server.kaggleBrowserLogin() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(!server.kaggleRuntimeAvailable)
+                Link("Get a token", destination: URL(string: "https://www.kaggle.com/settings/api")!)
+                    .font(.caption)
+            }
+            if !kaggleConnectResult.isEmpty {
+                Text(kaggleConnectResult).font(.caption).foregroundStyle(.secondary)
+            }
+
+            if let st = server.kaggleStatus {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("GPU this week").font(.callout)
+                        Spacer()
+                        Text(String(format: "%.1f h / %.0f h", st.usedHours, st.capHours))
+                            .font(.callout.monospacedDigit())
+                    }
+                    ProgressView(value: min(st.percentUsed, 100), total: 100)
+                        .tint(st.exhausted ? .red : (st.warnings.isEmpty ? Color.accentColor : .orange))
+                    Text(String(format: "~%.1f h left · %.0f%% used", st.remainingHours, st.percentUsed))
+                        .font(.caption).foregroundStyle(.secondary)
+                    if !st.warnings.isEmpty {
+                        Label("Quota warnings crossed: " + st.warnings.map { "\($0)%" }.joined(separator: ", "),
+                              systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption).foregroundStyle(.orange)
+                    }
+                    if st.exhausted && st.hardStop {
+                        Label("Hard stop active — new sessions refused until the rolling window frees up.",
+                              systemImage: "nosign")
+                            .font(.caption).foregroundStyle(.red)
+                    }
+                    if let mins = st.lastSessionMinutes {
+                        Text(String(format: "Last session %.0f min", mins)).font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let tok = st.lastRequestTokens {
+                        Text("Last request \(tok) completion tokens").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Link("Verify on Kaggle (authoritative quota)", destination: URL(string: "https://www.kaggle.com/settings")!)
+                        .font(.caption)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Session: \(st.sessionState ?? "none")" + (st.sessionModel.map { " · \($0)" } ?? ""))
+                        .font(.caption)
+                    if let gpus = st.gpuCount {
+                        Text("GPUs: \(gpus) · session id \(st.kernelSessionID.map(String.init) ?? "—")")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if !st.claudeCodeAvailable {
+                        Label("Claude Code unavailable on this transport (batch file-poll, no genuine SSE). OpenCode / curl / OpenAI SDK work.",
+                              systemImage: "info.circle")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            if !server.kaggleAUPAcknowledged {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Privacy / AUP disclosure — required before first use", systemImage: "hand.raised.fill")
+                        .font(.caption.weight(.semibold))
+                    Text(ServerController.kaggleAUPDisclosure)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("I Acknowledge") { server.kaggleAUPAcknowledged = true }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                }
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.orange.opacity(0.08)))
+            } else {
+                Text("AUP/privacy disclosure acknowledged.").font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var kaggleAuthDetail: String {
+        guard let st = server.kaggleStatus else {
+            return server.kaggleRuntimeAvailable ? "status unavailable — start the adapter or run ./kaggle.sh status" : "install the runtime first"
+        }
+        return st.sessionState != nil ? "connected — session \(st.sessionState ?? "")" : "connected — no active session"
     }
 
     private var modelSettingsSection: some View {
