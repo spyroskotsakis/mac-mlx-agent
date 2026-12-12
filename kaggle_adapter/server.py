@@ -28,6 +28,9 @@ class AdapterContext:
         self.quota = None            # quota.QuotaTracker (phase G)
         self.transport = None        # transport.KaggleTransport (phase F)
         self.chat_handler = None     # openai_compat.handle_chat (phase J)
+        self.default_model = None
+        self.mock = False
+        self.mock_session = None
 
     def status(self) -> dict:
         sess = self.session.snapshot() if self.session else None
@@ -36,6 +39,8 @@ class AdapterContext:
         return {
             "backend": "kaggle",
             "adapter_version": __version__,
+            "mock": self.mock,
+            "default_model": self.default_model,
             "session": sess,
             "quota": quota,
             "transport": {
@@ -79,6 +84,14 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
             if self.path == "/v1/models":
+                # Health contract: 200 only once the backend can actually serve
+                # (session ready). While provisioning, the app/CLI health poll
+                # keeps waiting instead of declaring a dead model ready.
+                if self.context.session is not None and not self.context.session.ready:
+                    snap = self.context.session.snapshot() or {}
+                    code = snap.get("error_code") or "CONNECTION_FAILED"
+                    raise KaggleError(code, snap.get("error_message")
+                                      or "Kaggle session is still provisioning.")
                 self._send(200, {
                     "object": "list",
                     "data": [

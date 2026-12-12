@@ -30,7 +30,8 @@ def main(argv: list[str] | None = None) -> int:
     log.info("kaggle_adapter %s starting (state=%s)", __version__, paths.root)
 
     manifest = load_manifest(paths.root)
-    context = AdapterContext(paths, manifest)
+    from .wiring import build_context
+    context = build_context(paths)
     server = serve(args.port, context)
 
     stopping = threading.Event()

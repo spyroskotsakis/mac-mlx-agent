@@ -2010,8 +2010,10 @@ final class ServerController: ObservableObject {
         pollTask = Task { [weak self] in
             guard let self else { return }
             // The 35B model can take 10–30s (longer on first load) before the
-            // HTTP server accepts requests. Poll for up to ~2 minutes.
-            for _ in 0..<120 {
+            // HTTP server accepts requests. Poll for up to ~2 minutes; the
+            // Kaggle backend provisions a remote session (up to ~10 min).
+            let iterations = backend == .kaggle ? 600 : 120
+            for _ in 0..<iterations {
                 if Task.isCancelled { return }
                 let up = await self.isServerUp()
                 let keepGoing = await MainActor.run { self.notePoll(serverUp: up) }
@@ -2039,7 +2041,8 @@ final class ServerController: ObservableObject {
 
     private func pollTimedOut() {
         if state == .starting {
-            state = .failed("Server did not become ready within 2 minutes — see log.")
+            let limit = backend == .kaggle ? "10 minutes" : "2 minutes"
+            state = .failed("Server did not become ready within \(limit) — see log.")
         }
         pollTask = nil
     }

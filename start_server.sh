@@ -510,7 +510,7 @@ PYEOF
   ADAPTER_PID=$!
   trap 'kill $ADAPTER_PID 2>/dev/null' INT TERM
   HEALTHY=0
-  for _ in $(seq 1 60); do
+  for _ in $(seq 1 600); do
     if curl -fsS --max-time 2 http://127.0.0.1:8001/v1/models >/dev/null 2>&1; then HEALTHY=1; break; fi
     kill -0 "$ADAPTER_PID" 2>/dev/null || { echo "Adapter exited early — see $KAGGLE_STATE/logs/adapter.log" >&2; exit 1; }
     sleep 1
