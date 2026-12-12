@@ -26,13 +26,16 @@ DEFAULT_SHAPE = "T4x2"
 class SessionManager:
     def __init__(self, paths, manifest: dict, config: dict,
                  client: McpClient | None = None, quota=None,
-                 template_path: Path | None = None):
+                 template_path: Path | None = None,
+                 repo_template: Path | None = None):
         self.paths = paths
         self.manifest = manifest
         self.config = config
         self.client = client
         self.quota = quota                      # QuotaTracker (phase G)
         self.template_path = template_path
+        self.repo_template = repo_template if repo_template is not None else (
+            Path(__file__).parent.parent / "notebooks" / "inference-template.ipynb")
         self._snapshot: dict | None = None
         self._load_snapshot()
 
@@ -107,7 +110,7 @@ class SessionManager:
         if self.template_path:
             candidates.append(self.template_path)
         candidates.append(self.paths.notebooks / "inference-template.ipynb")
-        candidates.append(Path(__file__).parent.parent / "notebooks" / "inference-template.ipynb")
+        candidates.append(self.repo_template)
         for c in candidates:
             if c.is_file():
                 return c.read_text()

@@ -47,7 +47,8 @@ class SessionTestBase(unittest.TestCase):
         self.quota = QuotaStub()
         self.mgr = SessionManager(self.paths, self.manifest, {},
                                   client=self.client, quota=self.quota,
-                                  template_path=self.template)
+                                  template_path=self.template,
+                                  repo_template=Path(self.tmp.name) / "no-repo-template.ipynb")
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -99,6 +100,18 @@ class TestProvisioning(SessionTestBase):
         with self.assertRaises(KaggleError) as ctx:
             self.provision()
         self.assertEqual(ctx.exception.code, "KAGGLE_NOT_INSTALLED")
+
+    def test_repo_template_fallback(self):
+        # state-dir template absent -> the shipped repo notebook is used
+        self.template.unlink()
+        repo_nb = Path(self.tmp.name) / "repo-template.ipynb"
+        repo_nb.write_text(self.template.read_text() if self.template.exists()
+                           else json.dumps({"cells": [], "nbformat": 4, "nbformat_minor": 5}))
+        mgr = SessionManager(self.paths, self.manifest, {}, client=self.client,
+                             quota=self.quota, repo_template=repo_nb)
+        with patch("kaggle_adapter.auth.require_token", return_value="KGATtesttoken123456"):
+            snap = mgr.provision("Qwen/Qwen3-8B", "tester")
+        self.assertEqual(snap["state"], "ready")
 
 
 class TestTeardown(SessionTestBase):

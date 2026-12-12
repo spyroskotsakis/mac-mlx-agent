@@ -125,7 +125,7 @@ python3 -m py_compile <changed adapter/runtime files>
 - [x] B — Installer
 - [x] C — Auth
 - [x] D — Session (MCP client)
-- [ ] E — Remote runtime
+- [x] E — Remote runtime
 - [ ] F — Transport
 - [ ] G — Quota
 - [ ] H — CLI
