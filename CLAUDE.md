@@ -44,10 +44,10 @@ Qwen4 builds (and some third-party converts) ship a remote-code tokenizer —
 hybrid caches (CacheList/ArraysCache) can't be trimmed, so prompt-cache reuse
 doesn't apply on the MLX backend; `--kv-bits` is a harmless no-op for them.
 
-## Backends (MLX vs oMLX vs oMLX-M5)
+## Backends (MLX vs oMLX vs oMLX-M5 vs Kaggle)
 
 The server runs **one backend at a time** (`ServerController.Backend`). MLX is the
-default; oMLX and its M5 profile are opt-in.
+default; oMLX, its M5 profile, and Kaggle are opt-in.
 
 - **`.mlx`** — `mlx_lm.server` on port `8080`, no API key, model served as the
   fixed alias `default_model`. Everything else in this file assumes this backend.
@@ -60,6 +60,10 @@ default; oMLX and its M5 profile are opt-in.
   **on**; gated to Apple M5 + macOS 26.2+ (`isM5Chip` && `isMacOS26_2OrLater`),
   otherwise it downgrades to `.omlx`. `.omlx` sets `OMLX_QWEN35_QMM_NAX=0` (the
   kill switch) for a deterministic cross-chip baseline; `.omlxM5` leaves it unset.
+- **`.kaggle`** (experimental) — a local **adapter subprocess** on port `8001`, no
+  API key in client configs, that drives a private Kaggle notebook session (free-tier
+  GPUs). Same shared lifecycle as the other backends — never a second controller.
+  See the Kaggle rules below and `docs/Kaggle-Implementation-Research/PLAN.md`.
 
 ### oMLX architecture rules (must not break)
 
@@ -86,8 +90,42 @@ default; oMLX and its M5 profile are opt-in.
   stripped from the env (isolation from any other oMLX install).
 - **Switching backends rewrites client configs.** `switchBackend(to:)` re-points
   OpenCode / Claude Code to the new port + key and refreshes `activePort`
-  (`backend == .mlx ? port : 8000`). MLX is always the safe fallback for a
-  missing/invalid stored backend (`resolveBackend`).
+  (MLX → the user's `port`, oMLX/oMLX-M5 → 8000, Kaggle → 8001). MLX is always the
+  safe fallback for a missing/invalid stored backend (`resolveBackend`).
+
+### Kaggle architecture rules (must not break)
+
+- **Adapter subprocess, one controller.** `.kaggle` launches
+  `<kaggle-venv>/bin/python -m kaggle_adapter --port 8001 --state <state-dir>`
+  from the same `start()`; stop/exit-confirmation/health-poll/config-writers are
+  reused unchanged. Never fork a second controller. The adapter source of truth
+  is the repo's `kaggle_adapter/` (bundled as an app resource; copied to
+  `<state>/runtime/` at install). State dir:
+  `~/Library/Application Support/MLXServer/kaggle` (shared app + CLI).
+- **Port 8001, key-less local contract.** Client configs stay key-less like MLX
+  (`requiresAPIKey == false`); the adapter authenticates to Kaggle itself from the
+  Keychain (`com.mlserver.kaggle` / `api-token`) — never secrets in argv, files,
+  or logs (redaction scrubber in `log.py`).
+- **Remote models never enter `availableModels`.** The manifest
+  (`kaggle_adapter/manifests/models.json`, Qwen3-4B/8B/14B) is a separate list
+  persisted via `Keys.kaggleModel`; upstream Transformers repos must never reach
+  the MLX/oMLX launch paths or be downloaded locally.
+- **Local gates skipped, remote gates apply.** `memorySafetyBlock()` and
+  `modelIsCached` are skipped for `.kaggle`; the adapter gates on install/auth/
+  quota/manifest instead, and does a VRAM preflight before `load_model`.
+- **Quota hard stop defaults ON.** Rolling 7-day UTC ledger (`usage.json`), 30 h
+  cap configurable, 80/95 % warnings, `QUOTA_EXHAUSTED` refuses provisioning at
+  the cap. Crash-idempotent; CLI and GUI read the same `QuotaTracker.summary`.
+- **AUP gate is mandatory.** `Keys.kaggleAUPAcknowledged` must be true before the
+  first remote request (`start()` hard-blocks otherwise); disclosure text in
+  `ServerController.kaggleAUPDisclosure`.
+- **No fake streaming, no silent fallback.** File-poll is batch-only:
+  `stream=true` → `FEATURE_UNSUPPORTED`, and the GUI states Claude Code is
+  unavailable. Failed Kaggle requests surface `KAGGLE_*` errors — never rerouted
+  to MLX (or vice versa). Jupyter transport stays gated on live verification L4.
+- **Orphan sweep.** `killAllServers()` matches `python.* -m kaggle_adapter`;
+  SIGTERM triggers a best-effort `cancel_notebook_session` so a quit never leaves
+  a session burning quota.
 
 ## Repo layout
 
@@ -99,6 +137,8 @@ default; oMLX and its M5 profile are opt-in.
   - `MLXServer/MLXServer.xcodeproj` — the Xcode project.
   - `MLXServer/build/` — (gitignored) build products, signed `.app`, and release `.zip`.
 - `setup.sh` — one-command terminal setup: check/install prerequisites, download a model, write OpenCode + Claude Code configs.
+- `kaggle.sh` — Kaggle backend companion CLI (setup / auth / doctor / models / status / repair / uninstall).
+- `kaggle_adapter/` — the Kaggle adapter package (local OpenAI front, MCP client, session lifecycle, transports, quota ledger, Keychain auth) + `manifests/models.json`; `runtime/` holds the notebook-side inference runtime; `notebooks/inference-template.ipynb` is generated from it.
 - `install.sh` — one-line `curl | bash` installer: fetches the latest GitHub release and installs `MLXServer.app` via curl/ditto, so no Gatekeeper quarantine (version-agnostic; README points at `main/install.sh`).
 - `start_server.sh` — terminal launcher for `mlx_lm.server` (KV-cache + sampling fixes).
 - `mlx_qwen4/` — vendored Qwen4 (`qwen4_moe`) architecture support for released
@@ -246,7 +286,8 @@ mlx-lm later gains image processors for `qwen3_5` / `gemma4` / `mistral3`, revis
   long agent prompts.
 - **LiteLLM lives in its own venv** (`.venv-litellm`): it pins `tokenizers==0.22.2`
   while mlx-lm's transformers needs `>=0.23.1`.
-- **Ports.** MLX server = `8080`; oMLX server = `8000`; LiteLLM bridge = `4001`
+- **Ports.** MLX server = `8080`; oMLX server = `8000`; Kaggle adapter = `8001`;
+  LiteLLM bridge = `4001`
   (NOT 4000 — that's commonly taken by another LiteLLM instance).
 - **No duplicated backend code.** The MLX (default) and oMLX (opt-in) backend
   paths share one implementation of common lifecycle logic — process-tree

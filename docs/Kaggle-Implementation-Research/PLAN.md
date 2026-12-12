@@ -131,7 +131,7 @@ python3 -m py_compile <changed adapter/runtime files>
 - [x] H — CLI
 - [x] I — GUI
 - [x] J — Integrations
-- [ ] K — Docs
+- [x] K — Docs
 - [ ] L — Regression + audit
 
 ## Live-Kaggle gates (blocked-on-user — operator's account required)

@@ -6,6 +6,36 @@ The version is bumped in `MLXServer/MLXServer.xcodeproj` (`MARKETING_VERSION`) a
 tagged in git (`vX.Y.Z`); each tag has a matching GitHub release with the built
 app attached.
 
+## [Unreleased]
+
+### Added
+
+- **Kaggle backend (experimental, opt-in).** A third inference backend alongside MLX
+  (default) and oMLX: a local adapter subprocess on `127.0.0.1:8001` exposes the same
+  OpenAI-compatible contract and drives a private Kaggle notebook session on free-tier
+  GPUs. `Backend.kaggle` in the app picker, `--backend kaggle` in `setup.sh` /
+  `start_server.sh`, and a new `kaggle.sh` (setup / auth / doctor / models / status /
+  repair / uninstall). Remote models come from a separate manifest (Qwen3-4B/8B/14B) —
+  never the local MLX list, never downloaded to the Mac. Credentials live only in the
+  macOS Keychain; a mandatory AUP/privacy disclosure gates first use.
+- **GPU quota tracking (CLI + GUI).** A local rolling-7-day ledger of session GPU time
+  and per-request tokens: configurable 30 h/week cap, 80 %/95 % warnings, hard stop
+  (default on) refusing new sessions at the cap, crash-idempotent accounting, and a
+  "Verify on Kaggle" reconciliation link. The app's quota ring and `kaggle.sh status`
+  read the same tracker, so the numbers always agree.
+- **Reasoning/tool contract parity.** The adapter reproduces mlx-lm's separate
+  `reasoning` field and OpenAI tool-call shape (Anthropic `input_schema` tools converted
+  both directions), so OpenCode and the LiteLLM bridge work unchanged.
+- **Streaming honesty.** The verified file-poll transport is batch-only: `stream=true`
+  is refused (never faked), and the app states Claude Code is unavailable on that path.
+  A Jupyter transport with genuine streaming is gated on live verification (L4).
+
+### Notes
+
+- MLX remains the default everywhere; local backends are byte-identical in behavior
+  (regression-verified). Live Kaggle session/inference steps require the operator's
+  account and are tracked as gates L1–L4 in `docs/Kaggle-Implementation-Research/PLAN.md`.
+
 ## [1.35.1] — 2026-12-11
 
 ### Added

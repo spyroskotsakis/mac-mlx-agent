@@ -16,7 +16,10 @@ that reads `AGENTS.md` instead of `CLAUDE.md`.
   `model_type` mlx-lm supports. Never add a raw GGUF or Transformers/PyTorch-only
   model — it will not load and lies to users. Verify the repo
   (`GET https://huggingface.co/api/models/{repo}`) and its `config.json` before
-  adding.
+  adding. The Kaggle backend's remote manifest
+  (`kaggle_adapter/manifests/models.json`) is a **separate, intentional** list of
+  upstream Transformers repos loaded only inside Kaggle — never merge it into
+  `availableModels` or the local launch paths.
 
 - **Every model is classified and mirrored.** Each model carries a primary
   capability tag (its first `highlight`) and a one-sentence `summary`; both must be

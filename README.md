@@ -181,6 +181,10 @@ The app runs **one inference backend at a time**, selected in the **Backend** pi
   app's **Backend** picker, run `./setup.sh --backend omlx`, or `./start_server.sh --backend omlx`.
 - **oMLX (M5 optimized)** — an oMLX launch profile for the Apple M5 Neural Accelerators
   (macOS 26.2+). Only shown on M5 Macs.
+- **Kaggle (experimental)** — an opt-in remote backend: a local adapter on port `8001`
+  (no API key in client configs) drives a private Kaggle notebook session with free-tier
+  GPUs. Select it in the app's **Backend** picker, or `./setup.sh --backend kaggle` /
+  `./start_server.sh --backend kaggle`. See [Kaggle backend](#kaggle-backend-experimental).
 
 Switching backends rewrites the OpenCode and Claude Code (LiteLLM) configs to the active
 backend's port and API key automatically. MLX stays the default; missing or invalid
@@ -221,6 +225,49 @@ guard**, or `MEMORY_GUARD=… ./start_server.sh --backend omlx` — decides how 
 
 For a `507 does not fit`, the safest fix is a smaller model; raise the tier to Aggressive/Off
 only if you accept a sluggish machine or the risk of a whole-machine OOM.
+
+### Kaggle backend (experimental)
+
+Run inference on Kaggle's free-tier GPUs (dual T4) from the same local contract. A small
+**adapter process** on `127.0.0.1:8001` exposes the same OpenAI-compatible API as the local
+backends, so OpenCode, curl, and the OpenAI SDK work unchanged; internally it provisions a
+**private** Kaggle notebook session (`{username}/mlserver-inference`, internet enabled only
+for Hugging Face downloads) and tracks your GPU quota. No PyTorch/CUDA is installed on your
+Mac — remote inference dependencies live only inside the Kaggle notebook.
+
+```bash
+./setup.sh --backend kaggle      # isolated venv + adapter + manifest (no local weights)
+./kaggle.sh auth                 # browser login or KGAT token -> macOS Keychain
+./start_server.sh --backend kaggle "Qwen/Qwen3-8B"
+./kaggle.sh status               # session state + GPU quota (same numbers as the app)
+./kaggle.sh doctor               # venv / imports / credentials checks
+```
+
+- **Models:** the remote manifest (`./kaggle.sh models`) — `Qwen/Qwen3-4B`, `Qwen/Qwen3-8B`
+  (baseline), `Qwen/Qwen3-14B` (4-bit, dual T4). These are upstream Transformers repos; they
+  never enter the local MLX/oMLX model list and are never downloaded to your Mac.
+- **Quota tracking:** a local ledger (`usage.json`) of session wall-clock GPU time and
+  per-request tokens over a rolling 7-day UTC window — cap 30 h/week (configurable),
+  warnings at 80 %/95 %, and a **hard stop (default on)** that refuses new sessions at the
+  cap. Kaggle exposes no machine-readable quota API, so reconcile with the authoritative
+  number on [kaggle.com/settings](https://www.kaggle.com/settings) ("Verify on Kaggle" in
+  the app).
+- **Credentials:** stored only in the macOS Keychain (`com.mlserver.kaggle`); never in
+  files, logs, or process arguments.
+- **Streaming / Claude Code:** the verified transport is batch file-poll, which cannot
+  produce genuine SSE. The adapter therefore serves **non-streaming** completions only and
+  the app states that **Claude Code is unavailable** on this path (OpenCode/curl/SDK work).
+  A Jupyter transport with real streaming is gated on live verification; nothing is faked.
+- **Privacy / AUP (mandatory gate):** before the first remote request you must acknowledge
+  that your code, prompts, and tool results are processed on external infrastructure, and
+  that Kaggle's [Acceptable Use Policy](https://www.kaggle.com/aup) prohibits server farming
+  and non-ML use — sustained use as a general-purpose coding API is subject to Kaggle's
+  authorization and account-level enforcement. For confidential repositories, confirm you
+  are authorized to transmit the content. This feature is experimental, free-tier only, and
+  **not a production API host**.
+- **Status:** session lifecycle, quota, and the error model are verified against mock
+  responses; live Kaggle session/inference verification requires your Kaggle account
+  (see `docs/Kaggle-Implementation-Research/PLAN.md`, gates L1–L4).
 
 ---
 
