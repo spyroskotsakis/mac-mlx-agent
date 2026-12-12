@@ -1415,6 +1415,18 @@ final class ServerController: ObservableObject {
         case .stopped, .failed:
             break
         }
+        if backend == .kaggle {
+            // Remote backend: no local mlx_lm.server or local weights needed.
+            // Mirror start()'s Kaggle gates (install + AUP); auth/quota/manifest
+            // are gated adapter-side and surface as errors on start.
+            if !kaggleRuntimeAvailable {
+                return "Kaggle runtime isn't installed — click Install in the Kaggle section (or ./kaggle.sh setup)."
+            }
+            if !kaggleAUPAcknowledged {
+                return "Acknowledge the Kaggle privacy/AUP disclosure in the Kaggle section first."
+            }
+            return nil
+        }
         if resolvedExecutable == nil {
             return "mlx_lm.server not found — install mlx-lm first."
         }
@@ -1870,6 +1882,10 @@ final class ServerController: ObservableObject {
         }
         backend = target
         rewriteOpenCodeConfig()
+        if target == .kaggle {
+            checkKaggleRuntime()
+            refreshKaggleStatus()
+        }
         guard wasRunning else { return }
         start()
         if case .failed = state, target != .mlx {
@@ -2460,6 +2476,8 @@ final class ServerController: ObservableObject {
         var mock = false
         var lastSessionMinutes: Double?
         var lastRequestTokens: Int?
+        var authConnected = false
+        var authSource: String?
     }
 
     @Published private(set) var kaggleModels: [KaggleModel] = []
@@ -2541,6 +2559,10 @@ final class ServerController: ObservableObject {
                         s.hardStop = q["hard_stop"] as? Bool ?? true
                         s.lastSessionMinutes = (q["last_session_minutes"] as? NSNumber)?.doubleValue
                         s.lastRequestTokens = q["last_request_tokens"] as? Int
+                    }
+                    if let a = json["auth"] as? [String: Any] {
+                        s.authConnected = a["connected"] as? Bool ?? false
+                        s.authSource = a["source"] as? String
                     }
                     status = s
                 }

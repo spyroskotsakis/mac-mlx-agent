@@ -27,11 +27,15 @@ def main(argv: list[str] | None = None) -> int:
             session = {"state": "unreadable"}
 
     quota = QuotaTracker(paths)
+    from .auth import auth_status
+    auth = auth_status(paths)
     if args.json:
-        print(json.dumps({"session": session, "quota": quota.summary()}, indent=2))
+        print(json.dumps({"session": session, "quota": quota.summary(), "auth": auth}, indent=2))
         return 0
 
     print("Kaggle backend status")
+    print(f"  account: {'connected' if auth['connected'] else 'not connected'} "
+          f"({auth.get('source') or 'no credentials'})")
     if session:
         print(f"  session: {session.get('state')} · model {session.get('model')} "
               f"· GPUs {session.get('gpu_count')} · id {session.get('kernel_session_id')}")

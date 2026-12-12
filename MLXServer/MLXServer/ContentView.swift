@@ -1574,7 +1574,7 @@ struct ContentView: View {
             }
 
             requirementRow(
-                ok: server.kaggleStatus != nil,
+                ok: server.kaggleStatus?.authConnected ?? false,
                 showAction: false,
                 title: "Kaggle account",
                 detail: kaggleAuthDetail,
@@ -1681,9 +1681,13 @@ struct ContentView: View {
 
     private var kaggleAuthDetail: String {
         guard let st = server.kaggleStatus else {
-            return server.kaggleRuntimeAvailable ? "status unavailable — start the adapter or run ./kaggle.sh status" : "install the runtime first"
+            return server.kaggleRuntimeAvailable ? "checking credentials…" : "install the runtime first"
         }
-        return st.sessionState != nil ? "connected — session \(st.sessionState ?? "")" : "connected — no active session"
+        if st.authConnected {
+            let session = st.sessionState.map { " · session \($0)" } ?? " · no active session"
+            return "connected (\(st.authSource ?? "Keychain"))" + session
+        }
+        return "not connected — paste a KGAT token or use Browser login"
     }
 
     private var modelSettingsSection: some View {
