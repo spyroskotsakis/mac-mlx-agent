@@ -181,11 +181,38 @@ python3 -m py_compile <changed adapter/runtime files>
     identical to /kaggle/status. All steps PASS, zero failures.
 - **Unit suite:** 79 tests green (`python3 -m unittest discover -s tests/kaggle`).
 
-## Live-Kaggle gates (blocked-on-user — operator's account required)
+## Live-Kaggle gates (operator's account — spyroskotsakis)
 
-- L1 real session create/poll/cancel + hardware discovery (dual T4)
-- L2 Qwen3-8B real download/load/generation incl. thinking split
-- L3 quota reconciliation vs Kaggle settings page
-- L4 Jupyter-transport verification (programmatic connection URL? real
-  incremental output? independent cancel?). Until L4 passes, file-poll is the
-  active transport.
+- **L1 — VERIFIED LIVE.** `save_notebook` created the private notebook
+  (`kernel_id 151542442`); `create_notebook_session` → polled `UNKNOWN → RUNNING`
+  (session `381718622`, T4x2); `session.json` state=ready, gpu_count=2;
+  `cancel_notebook_session` works. Real MCP schemas mapped (request-wrapped
+  camelCase + hasX flags; session id in `metadata.kernelSessionId`; status field
+  `status`).
+- **L3 — VERIFIED LIVE.** `get_accelerator_quota` returns the authoritative
+  quota: GPU `total_time_allowed 108000s` (= 30 h), `time_used 0s`, weekly
+  refresh `2026-12-19`. `./kaggle.sh status --live` shows local ledger vs
+  Kaggle official side by side.
+- **L2 — BLOCKED (interactive generation).** The remote runtime materializes
+  inside the notebook, but interactive request/response needs a push channel
+  (see L4). Output retrieval (`list_notebook_session_output` /
+  `download_notebook_output`) returned `Permission 'kernels.get' was denied`
+  for the current token scope.
+- **L4 — BLOCKED (existential transport gate).** Kaggle's MCP `tools/list`
+  exposes session management (create/status/cancel/save/info/output) but **no
+  execute-cell / send-input tool and no programmatic Jupyter connection URL**
+  (`get_notebook_info` returns metadata + source blob, no connection endpoint).
+  Therefore the adapter cannot yet push interactive generate requests into a
+  running session via the documented MCP surface. File-poll remains the
+  mock-verified transport; live interactive inference awaits a verified push
+  channel (Jupyter connection URL, or a dataset-poll bridge). Until then the
+  adapter provisions sessions + tracks quota live, and surfaces inference as
+  unavailable rather than faking it.
+
+### Candidate push channels to investigate (L4 follow-up)
+
+1. Jupyter connection URL via a non-MCP Kaggle endpoint (VS Code/Colab external
+   connection flow) — needs reverse-engineering the connection handshake.
+2. Dataset-poll bridge: adapter writes request JSON via `upload_dataset_file`;
+   notebook loop downloads the dataset each poll (internet on); responses read
+   back via output download (needs `kernels.get` scope granted).
