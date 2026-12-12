@@ -7,6 +7,7 @@
 #   ./kaggle.sh auth        # guided Kaggle login or KGAT token -> Keychain
 #   ./kaggle.sh doctor      # venv, imports, auth, quota, last-session checks
 #   ./kaggle.sh models      # the remote manifest (repo, size class, tag, summary)
+#   ./kaggle.sh status      # session state + GPU quota ledger
 #   ./kaggle.sh repair      # re-install deps + re-validate
 #   ./kaggle.sh uninstall   # remove venv + state (Keychain untouched)
 #
@@ -93,6 +94,9 @@ PYEOF
     ;;
   models)
     adapter models --state "$STATE_DIR"
+    ;;
+  status)
+    adapter status --state "$STATE_DIR" "$@"
     ;;
   status)
     adapter status --state "$STATE_DIR"
