@@ -1407,11 +1407,17 @@ struct ContentView: View {
                 if ServerController.isM5Chip && ServerController.isMacOS26_2OrLater {
                     Text("oMLX (M5 optimized)").tag(Backend.omlxM5)
                 }
+                Text("Kaggle").tag(Backend.kaggle)
             }
             .labelsHidden()
             .pickerStyle(.segmented)
             .disabled(!server.canSwitchBackend)
 
+            if server.backend == .kaggle && !server.kaggleRuntimeAvailable {
+                Label("Kaggle runtime isn't installed — click Install in the Kaggle section, or run ./kaggle.sh setup.", systemImage: "info.circle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             if !server.omlxRuntimeAvailable {
                 Label("oMLX isn't installed — run ./setup.sh --backend omlx, or set its Python path in Advanced.", systemImage: "info.circle")
                     .font(.caption)

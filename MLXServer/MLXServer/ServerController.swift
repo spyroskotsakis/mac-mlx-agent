@@ -147,20 +147,34 @@ enum Backend: String, CaseIterable {
     case mlx
     case omlx
     case omlxM5
+    case kaggle
 
     var displayName: String {
         switch self {
         case .mlx: return "MLX (default)"
         case .omlx: return "oMLX"
         case .omlxM5: return "oMLX (M5 optimized)"
+        case .kaggle: return "Kaggle (remote GPU)"
         }
     }
 
     /// The port this backend's server listens on.
-    var serverPort: Int { self == .mlx ? 8080 : 8000 }
+    var serverPort: Int {
+        switch self {
+        case .mlx: return 8080
+        case .omlx, .omlxM5: return 8000
+        case .kaggle: return 8001
+        }
+    }
 
-    /// Whether client configs must carry an API key for this backend.
-    var requiresAPIKey: Bool { self != .mlx }
+    /// Whether client configs must carry an API key for this backend. The
+    /// Kaggle adapter authenticates to Kaggle itself from the Keychain; local
+    /// client configs stay key-less like MLX.
+    var requiresAPIKey: Bool { self == .omlx || self == .omlxM5 }
+
+    /// Local backends run inference on this Mac (unified-memory guards apply).
+    /// Kaggle runs remotely — the adapter does its own VRAM/quota preflight.
+    var isLocal: Bool { self != .kaggle }
 }
 
 /// oMLX memory-guard tier, passed as `--memory-guard`. It decides how much RAM the
@@ -913,6 +927,22 @@ final class ServerController: ObservableObject {
     @Published private(set) var omlxRuntimeAvailable: Bool = false
     /// Version of the resolved oMLX CLI (nil until probed / when absent).
     @Published private(set) var omlxVersion: String?
+    /// Kaggle runtime installed (venv python + adapter package present in the
+    /// shared state dir). Mirrors `omlxRuntimeAvailable`.
+    @Published private(set) var kaggleRuntimeAvailable: Bool = false
+    /// The adapter package imports cleanly in the Kaggle venv (background probe,
+    /// mirrors `optiqHealthy`).
+    @Published private(set) var kaggleAdapterHealthy: Bool = false
+    /// Selected remote model (manifest repo id). Persisted separately from the
+    /// local `selectedModel` — remote repos never enter `availableModels`.
+    @Published var kaggleModel: String {
+        didSet { UserDefaults.standard.set(kaggleModel, forKey: Keys.kaggleModel) }
+    }
+    /// Mandatory AUP/privacy acknowledgment (brief §17) — hard gate before the
+    /// first remote request; persisted, shown again only if revoked/reset.
+    @Published var kaggleAUPAcknowledged: Bool {
+        didSet { UserDefaults.standard.set(kaggleAUPAcknowledged, forKey: Keys.kaggleAUPAcknowledged) }
+    }
 
     /// When true, the server omits `--kv-bits 4` so its KV cache stays full
     /// precision and requests can be batched in parallel. Off by default because
@@ -1005,6 +1035,8 @@ final class ServerController: ObservableObject {
         static let bridgePort = "mlxServerBridgePort"
         static let executable = "mlxServerExecutable"
         static let backend = "mlxServerBackend"
+        static let kaggleModel = "mlxServerKaggleModel"
+        static let kaggleAUPAcknowledged = "mlxServerKaggleAUPAcknowledged"
         static let omlxCLIPath = "mlxServerOmlxCLIPath"
         static let omlxMemoryGuard = "mlxServerOmlxMemoryGuard"
         static let allowConcurrent = "mlxServerAllowConcurrent"
@@ -1031,6 +1063,8 @@ final class ServerController: ObservableObject {
         self.omlxCLIPath = UserDefaults.standard.string(forKey: Keys.omlxCLIPath) ?? ""
         self.allowConcurrentRequests = UserDefaults.standard.bool(forKey: Keys.allowConcurrent)
         self.omlxMemoryGuard = MemoryGuardTier(rawValue: UserDefaults.standard.string(forKey: Keys.omlxMemoryGuard) ?? "") ?? ModelDefaults.omlxMemoryGuard
+        self.kaggleModel = UserDefaults.standard.string(forKey: Keys.kaggleModel) ?? "Qwen/Qwen3-8B"
+        self.kaggleAUPAcknowledged = UserDefaults.standard.bool(forKey: Keys.kaggleAUPAcknowledged)
 
         let savedModel = UserDefaults.standard.string(forKey: Keys.model)
         let initialModel = Self.availableModels.first(where: { $0.repoID == savedModel })
@@ -1080,8 +1114,14 @@ final class ServerController: ObservableObject {
     }
 
     /// The port the active backend's server listens on — the user's MLX `port`
-    /// for MLX, 8000 for oMLX.
-    var activePort: Int { backend == .mlx ? port : 8000 }
+    /// for MLX, 8000 for oMLX, 8001 for the Kaggle adapter.
+    var activePort: Int {
+        switch backend {
+        case .mlx: return port
+        case .omlx, .omlxM5: return 8000
+        case .kaggle: return 8001
+        }
+    }
 
     /// Installed RAM in GiB, read live from `ProcessInfo.physicalMemory` (Apple's
     /// advertised unified-memory tier). Drives the memory-safety guard below — it
@@ -1415,6 +1455,7 @@ final class ServerController: ObservableObject {
         checkOptiQ()
         checkTiktoken()
         checkOMLXRuntime()
+        checkKaggleRuntime()
         startMemorySampling()
     }
 
@@ -1426,7 +1467,7 @@ final class ServerController: ObservableObject {
     /// Start right after this has the port free.
     func killAllServers() {
         let ownPIDs: Set<pid_t> = Set([process?.processIdentifier, bridgeProcess?.processIdentifier].compactMap { $0 })
-        let targets = Array(Set(Self.pidsMatching("mlx_lm\\.server") + Self.pidsMatching("litellm-mlx\\.yaml") + Self.pidsMatching("omlx\\.cli")))
+        let targets = Array(Set(Self.pidsMatching("mlx_lm\\.server") + Self.pidsMatching("litellm-mlx\\.yaml") + Self.pidsMatching("omlx\\.cli") + Self.pidsMatching("python.* -m kaggle_adapter")))
             .filter { $0 > 0 && !ownPIDs.contains($0) }
         guard !targets.isEmpty else { return }
 
@@ -1613,7 +1654,9 @@ final class ServerController: ObservableObject {
         }
         // Hard block: the unsafe combination (concurrent requests on a large
         // model) can exhaust unified memory and take the whole machine down.
-        if let block = memorySafetyBlock() {
+        // Local backends only — Kaggle inference runs remotely (the adapter
+        // does its own VRAM preflight against the live hardware result).
+        if backend.isLocal, let block = memorySafetyBlock() {
             state = .failed(block)
             return
         }
@@ -1621,10 +1664,23 @@ final class ServerController: ObservableObject {
         // `mlx_lm.server` fetch it itself at startup — bypassing the managed
         // download (and its HF_HUB_DISABLE_XET fix), with no progress UI — or
         // exit immediately. Require a complete snapshot, checked fresh here so a
-        // stale cached flag can't sneak a start through.
-        if !Self.modelIsCached(repoID: selectedModel.repoID) {
+        // stale cached flag can't sneak a start through. Local backends only —
+        // Kaggle weights live remotely; the adapter gates on install/auth/quota/
+        // manifest instead.
+        if backend.isLocal && !Self.modelIsCached(repoID: selectedModel.repoID) {
             state = .failed("Model isn't downloaded yet — download it in Requirements, then start.")
             return
+        }
+        if backend == .kaggle {
+            guard kaggleRuntimeAvailable else {
+                state = .failed("Kaggle runtime isn't installed — click Install in the Kaggle section (or run ./kaggle.sh setup), then start.")
+                return
+            }
+            guard kaggleAUPAcknowledged else {
+                state = .failed("Kaggle's privacy/AUP disclosure must be acknowledged before the first remote request — review it in the Kaggle section.")
+                return
+            }
+            writeKaggleConfig()
         }
         let proc = Process()
         var serverEnv = ProcessInfo.processInfo.environment
@@ -1673,6 +1729,22 @@ final class ServerController: ObservableObject {
             // This is a single-machine server, so disable the probe by pointing it at a
             // library that doesn't exist — no warning, no MPI.
             serverEnv["MLX_MPI_LIBNAME"] = "/nonexistent/libmpi.dylib"
+        } else if backend == .kaggle {
+            // Kaggle adapter subprocess: the same local OpenAI-compatible
+            // contract on 8001, with all remote work (auth, session, quota,
+            // transport) inside the adapter. No secrets in argv — the adapter
+            // reads the Keychain itself. The runtime package lives in the
+            // shared state dir (installed by kaggle.sh / the Install button).
+            let python = Self.kaggleVenvPython
+            guard FileManager.default.isExecutableFile(atPath: python) else {
+                state = .failed("Kaggle venv is missing — run ./kaggle.sh setup (or Install in the Kaggle section).")
+                return
+            }
+            proc.executableURL = URL(fileURLWithPath: python)
+            proc.arguments = ["-m", "kaggle_adapter", "--port", "\(activePort)", "--state", Self.kaggleStateDir]
+            serverEnv = serverEnv.filter { !$0.key.hasPrefix("PYTHON") }
+            serverEnv["PYTHONPATH"] = Self.kaggleStateDir + "/runtime"
+            serverEnv["KAGGLE_STATE_DIR"] = Self.kaggleStateDir
         } else {
             // oMLX backend (omlx / omlxM5). Isolated env + own state dir + API key.
             guard let omlxCLI = resolveOMLXCLI() else {
@@ -1776,9 +1848,17 @@ final class ServerController: ObservableObject {
     /// start reverts to the previous backend.
     func switchBackend(to target: Backend) {
         guard canSwitchBackend else { return }
-        guard target == .mlx || omlxRuntimeAvailable else {
-            state = .failed("oMLX runtime isn't installed — install oMLX (or set its Python path in Advanced), then switch.")
-            return
+        if target == .omlx || target == .omlxM5 {
+            guard omlxRuntimeAvailable else {
+                state = .failed("oMLX runtime isn't installed — install oMLX (or set its Python path in Advanced), then switch.")
+                return
+            }
+        }
+        if target == .kaggle {
+            guard kaggleRuntimeAvailable else {
+                state = .failed("Kaggle runtime isn't installed — click Install in the Kaggle section (or run ./kaggle.sh setup), then switch.")
+                return
+            }
         }
         let previous = backend
         let wasRunning = state.isRunning
@@ -2264,6 +2344,80 @@ final class ServerController: ObservableObject {
         return appSupport.appendingPathComponent("MLXServer/omlx", isDirectory: true).path
     }
 
+    // MARK: - Kaggle backend (remote GPU via a local adapter subprocess)
+
+    /// The Kaggle state directory — shared by the app and the CLI (brief §5.1).
+    static var kaggleStateDir: String {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        return appSupport.appendingPathComponent("MLXServer/kaggle", isDirectory: true).path
+    }
+
+    /// The isolated Kaggle venv's Python (the adapter's interpreter).
+    static var kaggleVenvPython: String { kaggleStateDir + "/venv/bin/python" }
+
+    /// The mandatory AUP/privacy disclosure (brief §17). Shown before the first
+    /// remote request; acknowledgment is persisted in `kaggleAUPAcknowledged`.
+    static let kaggleAUPDisclosure = """
+    Kaggle is external infrastructure. Before you continue, understand that:
+
+    • Your source code, prompts, tool definitions and tool results are transmitted to and processed on Google Kaggle's servers (a private notebook session with internet access for model downloads).
+    • Kaggle's Acceptable Use Policy prohibits server farming and activity unrelated to ML data science. Sustained use as a general-purpose remote coding API is subject to Kaggle's authorization and account-level enforcement.
+    • For confidential repositories, you must confirm you are authorized to transmit the content to external infrastructure.
+    • GPU time counts against your free weekly Kaggle quota; this app tracks it locally and can hard-stop at the cap you set.
+
+    This feature is experimental and free-tier only. It is not a production API host.
+    """
+
+    /// Probes the Kaggle runtime: venv python + adapter package present, and the
+    /// package imports cleanly (background, mirrors `checkOptiQ`). Never blocks
+    /// the local backends.
+    func checkKaggleRuntime() {
+        let python = Self.kaggleVenvPython
+        let runtime = Self.kaggleStateDir + "/runtime/kaggle_adapter/__main__.py"
+        let installed = FileManager.default.isExecutableFile(atPath: python)
+            && FileManager.default.fileExists(atPath: runtime)
+        kaggleRuntimeAvailable = installed
+        guard installed else {
+            kaggleAdapterHealthy = false
+            return
+        }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: python)
+            proc.arguments = ["-c", "import kaggle_adapter"]
+            var env = ProcessInfo.processInfo.environment
+            env["PYTHONPATH"] = Self.kaggleStateDir + "/runtime"
+            proc.environment = env
+            proc.standardOutput = FileHandle.nullDevice
+            proc.standardError = FileHandle.nullDevice
+            var healthy = false
+            do {
+                try proc.run()
+                proc.waitUntilExit()
+                healthy = proc.terminationStatus == 0
+            } catch {
+                healthy = false
+            }
+            DispatchQueue.main.async { self?.kaggleAdapterHealthy = healthy }
+        }
+    }
+
+    /// Writes the adapter's config (selected remote model + quota + transport
+    /// defaults) into the shared state dir before launch. The adapter reads it
+    /// at startup; the CLI writes the same shape.
+    func writeKaggleConfig() {
+        let config: [String: Any] = [
+            "model": kaggleModel,
+            "quota": ["weekly_gpu_hours": 30, "hard_stop": true],
+            "transport": ["mode": "file_poll"]
+        ]
+        let dir = Self.kaggleStateDir
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        if let data = try? JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: URL(fileURLWithPath: dir + "/config.json"))
+        }
+    }
+
     /// Resolves the `omlx` CLI (nil if none — install via Homebrew/DMG).
     func resolveOMLXCLI() -> String? {
         var candidates: [String] = []
@@ -2326,6 +2480,7 @@ final class ServerController: ObservableObject {
         checkOptiQ()
         checkTiktoken()
         checkOMLXRuntime()
+        checkKaggleRuntime()
     }
 
     /// Whether every prerequisite is met: mlx-lm installed, the selected model
