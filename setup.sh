@@ -419,16 +419,22 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
-# Normalize the backend. Only mlx/omlx are persisted (the M5 profile is a
-# runtime-only launch mode); omlx-m5 downgrades to omlx, invalid → mlx.
+# Normalize the backend. Only mlx/omlx/kaggle are persisted (the M5 profile is
+# a runtime-only launch mode); omlx-m5 downgrades to omlx, invalid → mlx.
 case "$BACKEND" in
   mlx) ;;
   omlx|omlx-m5) BACKEND="omlx" ;;
+  kaggle) ;;
   *) BACKEND="mlx" ;;
 esac
 
-# The port the active backend's server listens on (MLX 8080, oMLX 8000).
-SERVER_PORT="$([[ "$BACKEND" == "mlx" ]] && echo "$MLX_PORT" || echo "$OMLX_PORT")"
+# The port the active backend's server listens on (MLX 8080, oMLX 8000,
+# Kaggle adapter 8001).
+case "$BACKEND" in
+  mlx) SERVER_PORT="$MLX_PORT" ;;
+  kaggle) SERVER_PORT=8001 ;;
+  *) SERVER_PORT="$OMLX_PORT" ;;
+esac
 
 # --- output helpers ------------------------------------------------------------
 say()  { printf '%s\n' "$*"; }
@@ -475,6 +481,7 @@ check_status() {
   if have opencode || [[ -x "$HOME/.opencode/bin/opencode" ]]; then ok "OpenCode (recommended agent)"; OPENCODE_OK=1; else bad "OpenCode (recommended agent)"; OPENCODE_OK=0; fi
   if have claude; then ok "Claude Code"; CLAUDE_OK=1; else warn "Claude Code not found (optional — OpenCode is recommended for local models)"; CLAUDE_OK=0; fi
   if [[ -x "$SCRIPT_DIR/.venv-litellm/bin/litellm" ]]; then ok "LiteLLM (.venv-litellm)"; LITELLM_OK=1; else bad "LiteLLM (.venv-litellm)"; LITELLM_OK=0; fi
+  if [[ -x "$HOME/Library/Application Support/MLXServer/kaggle/venv/bin/python" ]]; then ok "Kaggle adapter venv (optional backend)"; KAGGLE_OK=1; else warn "Kaggle adapter not installed (optional — ./kaggle.sh setup)"; KAGGLE_OK=0; fi
   say ""
 }
 
@@ -912,14 +919,65 @@ apply_gptoss_patch
 install_litellm     || exit 1
 install_opencode    || exit 1
 
-if [[ "$BACKEND" != "mlx" ]]; then
+if [[ "$BACKEND" == "omlx" ]]; then
   install_omlx || exit 1
+fi
+if [[ "$BACKEND" == "kaggle" ]]; then
+  "$SCRIPT_DIR/kaggle.sh" setup || exit 1
 fi
 
 if [[ "${BACKEND_EXPLICIT:-0}" -eq 1 ]]; then
   mkdir -p "$BACKEND_STATE_DIR"
   echo "$BACKEND" > "$BACKEND_STATE_DIR/backend"
   ok "Backend set to $BACKEND (persisted)."
+fi
+
+# Kaggle: remote models are never downloaded to the Mac. Pick from the remote
+# manifest, write the adapter config + client configs on 8001, and stop here.
+if [[ "$BACKEND" == "kaggle" ]]; then
+  KAGGLE_STATE="$HOME/Library/Application Support/MLXServer/kaggle"
+  KMODEL="$MODEL_ARG"
+  if [[ -z "$KMODEL" ]]; then
+    KMODEL="$(cat "$BACKEND_STATE_DIR/kaggle-model" 2>/dev/null || true)"
+  fi
+  if [[ -z "$KMODEL" ]]; then KMODEL="Qwen/Qwen3-8B"; fi
+  KINFO="$(PYTHONPATH="$SCRIPT_DIR" "$PYTHON" - "$KMODEL" "$KAGGLE_STATE" <<'PYEOF'
+import json, sys
+from kaggle_adapter.manifest import load_manifest, model_by_id
+from kaggle_adapter.errors import KaggleError
+try:
+    m = model_by_id(load_manifest(sys.argv[2]), sys.argv[1])
+    print(json.dumps({"repo": m["repoID"], "name": m["displayName"], "ctx": m["maxContext"]}))
+except KaggleError as e:
+    print(json.dumps({"error": str(e)}))
+PYEOF
+)"
+  if echo "$KINFO" | grep -q '"error"' || ! echo "$KINFO" | grep -q '"repo"'; then
+    bad "Kaggle model not in manifest: $KMODEL"
+    PYTHONPATH="$SCRIPT_DIR" "$PYTHON" -m kaggle_adapter.models --state "$KAGGLE_STATE"
+    exit 2
+  fi
+  KREPO="$(echo "$KINFO" | "$PYTHON" -c "import json,sys; print(json.load(sys.stdin)['repo'])")"
+  KNAME="$(echo "$KINFO" | "$PYTHON" -c "import json,sys; print(json.load(sys.stdin)['name'])")"
+  KCTX="$(echo "$KINFO" | "$PYTHON" -c "import json,sys; print(json.load(sys.stdin)['ctx'])")"
+  echo "$KREPO" > "$BACKEND_STATE_DIR/kaggle-model"
+  mkdir -p "$KAGGLE_STATE"
+  cat > "$KAGGLE_STATE/config.json" <<EOF
+{
+  "model": "$KREPO",
+  "quota": { "weekly_gpu_hours": 30, "hard_stop": true },
+  "transport": { "mode": "file_poll" }
+}
+EOF
+  ok "Kaggle model set to $KREPO (remote — no local download)."
+  KCTX_CAP="$KCTX"; if (( CONTEXT < KCTX )); then KCTX_CAP="$CONTEXT"; fi
+  configure_agents "$KREPO" "$KNAME" "$KCTX_CAP"
+  say ""
+  say "Done. Next steps:"
+  say "  ./kaggle.sh auth                     # connect your Kaggle account (Keychain)"
+  say "  ./start_server.sh --backend kaggle   # adapter on 8001 -> Kaggle session"
+  say "  ./kaggle.sh status                   # GPU quota + session state"
+  exit 0
 fi
 
 if [[ "$SKIP_MODEL" -eq 1 ]]; then

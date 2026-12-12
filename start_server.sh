@@ -32,9 +32,9 @@ OMLX_PORT="${OMLX_PORT:-8000}"
 # compresses other apps' memory to fit a bigger model; off disables the guard.
 MEMORY_GUARD="${MEMORY_GUARD:-balanced}"
 BACKEND="${BACKEND_ARG:-$(cat "$HOME/.config/mac-mlx-agent/backend" 2>/dev/null || echo mlx)}"
-# Normalize: only mlx / omlx / omlx-m5 are valid; anything else falls back to mlx.
+# Normalize: mlx / omlx / omlx-m5 / kaggle are valid; anything else falls back to mlx.
 case "$BACKEND" in
-  mlx|omlx|omlx-m5) ;;
+  mlx|omlx|omlx-m5|kaggle) ;;
   *) BACKEND="mlx" ;;
 esac
 
@@ -47,10 +47,15 @@ esac
 # OpenCode without them. Thinking mode applies only to
 # the Qwen3 family (see THINKING_MODELS below).
 
-# Backend-aware banner: oMLX listens on 8000 and names models with "--".
+# Backend-aware banner: oMLX listens on 8000 and names models with "--";
+# the Kaggle adapter listens on 8001 and serves the manifest under default_model.
 if [[ "$BACKEND" == "mlx" ]]; then
   ACTIVE_PORT="$PORT"
   BACKEND_NAME="MLX"
+  SMOKE_MODEL="default_model"
+elif [[ "$BACKEND" == "kaggle" ]]; then
+  ACTIVE_PORT=8001
+  BACKEND_NAME="Kaggle"
   SMOKE_MODEL="default_model"
 else
   ACTIVE_PORT="$OMLX_PORT"
@@ -468,7 +473,56 @@ export HF_HUB_DISABLE_XET=1
 # single-machine server, so disable the probe — no warning, no MPI.
 export MLX_MPI_LIBNAME="/nonexistent/libmpi.dylib"
 
-if [[ "$BACKEND" != "mlx" ]]; then
+if [[ "$BACKEND" == "kaggle" ]]; then
+  KAGGLE_STATE="$HOME/Library/Application Support/MLXServer/kaggle"
+  KPY="$KAGGLE_STATE/venv/bin/python"
+  [[ -x "$KPY" ]] || { echo "Kaggle runtime not installed. Run: ./kaggle.sh setup (or ./setup.sh --backend kaggle)" >&2; exit 1; }
+  # Remote model: explicit arg > persisted choice > manifest baseline. The
+  # local default model id is not a remote repo — treat it as "no argument".
+  KMODEL="$MODEL"
+  if [[ -z "$KMODEL" || "$KMODEL" == "mlx-community/Qwen3.5-35B-A3B-4bit" ]]; then
+    KMODEL="$(cat "$HOME/.config/mac-mlx-agent/kaggle-model" 2>/dev/null || true)"
+  fi
+  [[ -n "$KMODEL" ]] || KMODEL="Qwen/Qwen3-8B"
+  PYTHONPATH="$SCRIPT_DIR" "$KPY" - "$KMODEL" "$KAGGLE_STATE" <<'PYEOF' || exit 2
+import json, sys
+from kaggle_adapter.manifest import load_manifest, model_by_id
+from kaggle_adapter.errors import KaggleError
+from kaggle_adapter.paths import resolve_state_dir
+try:
+    m = model_by_id(load_manifest(sys.argv[2]), sys.argv[1])
+except KaggleError as e:
+    print(f"Kaggle model rejected: {e}", file=sys.stderr)
+    sys.exit(2)
+paths = resolve_state_dir(sys.argv[2])
+paths.ensure()
+cfg = {"model": m["repoID"], "quota": {"weekly_gpu_hours": 30, "hard_stop": True},
+       "transport": {"mode": "file_poll"}}
+paths.config_json.write_text(json.dumps(cfg, indent=2) + "\n")
+print(f"Kaggle model: {m['repoID']} ({m['displayName']})")
+PYEOF
+  mkdir -p "$HOME/.config/mac-mlx-agent"
+  echo "$KMODEL" > "$HOME/.config/mac-mlx-agent/kaggle-model"
+  echo "GPU quota before start:"
+  PYTHONPATH="$SCRIPT_DIR" "$KPY" -m kaggle_adapter.status --state "$KAGGLE_STATE" | sed -n '3,5p'
+  PYTHONPATH="$KAGGLE_STATE/runtime" KAGGLE_STATE_DIR="$KAGGLE_STATE" \
+    "$KPY" -m kaggle_adapter --port 8001 --state "$KAGGLE_STATE" &
+  ADAPTER_PID=$!
+  trap 'kill $ADAPTER_PID 2>/dev/null' INT TERM
+  HEALTHY=0
+  for _ in $(seq 1 60); do
+    if curl -fsS --max-time 2 http://127.0.0.1:8001/v1/models >/dev/null 2>&1; then HEALTHY=1; break; fi
+    kill -0 "$ADAPTER_PID" 2>/dev/null || { echo "Adapter exited early — see $KAGGLE_STATE/logs/adapter.log" >&2; exit 1; }
+    sleep 1
+  done
+  [[ "$HEALTHY" == 1 ]] || { echo "Adapter did not become healthy on 8001." >&2; kill "$ADAPTER_PID" 2>/dev/null; exit 1; }
+  echo "kaggle" > "$HOME/.config/mac-mlx-agent/backend"
+  echo "Kaggle adapter healthy on http://127.0.0.1:8001 (backend persisted). Ctrl+C stops it."
+  wait "$ADAPTER_PID"
+  exit $?
+fi
+
+if [[ "$BACKEND" == "omlx" || "$BACKEND" == "omlx-m5" ]]; then
   OMLX_BIN="$(command -v omlx || echo "$HOME/.omlx/bin/omlx")"
   [[ -x "$OMLX_BIN" ]] || { echo "oMLX is not installed. Run: ./setup.sh --backend omlx (or brew install jundot/omlx/omlx)" >&2; exit 1; }
   # M5 gate: downgrade omlx-m5 to omlx on a non-M5 chip.

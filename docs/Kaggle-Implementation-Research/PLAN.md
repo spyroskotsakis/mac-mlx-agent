@@ -128,7 +128,7 @@ python3 -m py_compile <changed adapter/runtime files>
 - [x] E — Remote runtime
 - [x] F — Transport
 - [x] G — Quota
-- [ ] H — CLI
+- [x] H — CLI
 - [ ] I — GUI
 - [ ] J — Integrations
 - [ ] K — Docs

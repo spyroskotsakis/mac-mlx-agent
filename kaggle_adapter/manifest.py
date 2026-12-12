@@ -16,14 +16,15 @@ _REQUIRED = ("repoID", "displayName", "params", "tag", "summary", "maxContext",
 _TAGS = {"Agent", "Code", "Chat", "Reasoning", "Pentesting", "Uncensored"}
 
 
-def manifest_path(state_root: Path) -> Path:
+def manifest_path(state_root) -> Path:
+    state_root = Path(state_root)
     state_copy = state_root / "manifests" / "models.json"
     if state_copy.is_file():
         return state_copy
     return Path(__file__).parent / "manifests" / "models.json"
 
 
-def load_manifest(state_root: Path) -> dict:
+def load_manifest(state_root) -> dict:
     path = manifest_path(state_root)
     try:
         data = json.loads(path.read_text())
