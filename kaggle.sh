@@ -4,6 +4,7 @@
 #
 # Usage:
 #   ./kaggle.sh setup       # isolated venv + pinned deps + adapter runtime
+#   ./kaggle.sh auth        # guided Kaggle login or KGAT token -> Keychain
 #   ./kaggle.sh doctor      # venv, imports, auth, quota, last-session checks
 #   ./kaggle.sh models      # the remote manifest (repo, size class, tag, summary)
 #   ./kaggle.sh repair      # re-install deps + re-validate
@@ -58,6 +59,14 @@ case "$cmd" in
       bad "Install failed — see the output above. ./kaggle.sh repair re-runs it."
       exit 1
     fi
+    ;;
+  auth)
+    sub="${1:-status}"
+    [[ $# -gt 0 ]] && shift
+    case "$sub" in
+      login|token|import|logout|status) adapter auth "$sub" --state "$STATE_DIR" "$@" ;;
+      *) bad "Unknown auth subcommand: $sub (login|token|import|logout|status)"; exit 2 ;;
+    esac
     ;;
   doctor)
     say "Kaggle backend doctor"

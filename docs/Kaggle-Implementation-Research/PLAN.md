@@ -123,7 +123,7 @@ python3 -m py_compile <changed adapter/runtime files>
 
 - [x] A — Foundation (app)
 - [x] B — Installer
-- [ ] C — Auth
+- [x] C — Auth
 - [ ] D — Session (MCP client)
 - [ ] E — Remote runtime
 - [ ] F — Transport

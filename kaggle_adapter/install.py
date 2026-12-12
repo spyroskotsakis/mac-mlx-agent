@@ -194,6 +194,8 @@ def doctor(paths: StatePaths) -> list[dict]:
                 f"adapter {rec.get('adapter_version')}, validated {rec.get('last_validation_utc')}")
     else:
         add("installation record", False, "run ./kaggle.sh setup")
+    from .auth import doctor_checks as auth_checks
+    checks.extend(auth_checks(paths))
     return checks
 
 
