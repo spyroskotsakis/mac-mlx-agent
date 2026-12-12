@@ -132,7 +132,54 @@ python3 -m py_compile <changed adapter/runtime files>
 - [x] I — GUI
 - [x] J — Integrations
 - [x] K — Docs
-- [ ] L — Regression + audit
+- [x] L — Regression + audit
+
+## Verification log (real output, this Mac — M4 Max, 36 GB, macOS 26.7)
+
+- **Build gates:** `xcodebuild … Debug build` → BUILD SUCCEEDED after A/E/I/J;
+  `bash -n setup.sh start_server.sh kaggle.sh` clean; `py_compile` clean.
+- **Scenario 1 (fresh install → MLX):** Swift harness 22/22 PASS —
+  resolveBackend(nil/""/invalid)→mlx, default model unchanged; live MLX
+  start/stop on a cached Qwen3.5-2B: health 200, chat "MLX REGRESSION OK",
+  clean SIGTERM, port 8080 freed.
+- **Scenario 2 (upgrade paths):** harness — omlx stays omlx; omlxM5 downgrades
+  to omlx on this non-M5 Mac; "omlx-m5" CLI spelling → mlx exactly as v1.35.1
+  (verified against the tag's source); kaggle accepted with no downgrade.
+- **Scenario 3 (switch protocol):** stop/confirmServerExit/start/rollback code
+  reused unchanged; only an additive availability guard for .kaggle.
+- **Scenario 4 (byte-identical local configs):** OpenCode + LiteLLM writer
+  output compiled from v1.35.1 vs branch → `diff` EMPTY (byte-identical).
+- **Scenario 6 (installer):** fresh install → doctor all-green; held flock
+  blocks a concurrent setup with a clean InstallLocked error; uninstall removes
+  venv+state (Keychain kept); reinstall → doctor green.
+- **Scenario 7 (auth):** dummy-token doctor green; expiry → AUTH_EXPIRED;
+  absent → AUTH_REQUIRED; logout clean; grep proves no secret in state/logs;
+  Keychain via ctypes (no argv exposure). Browser login live = gate L1.
+- **Scenario 8 (session):** scripted MCP create→QUEUED→RUNNING→cancel tests
+  green; best-effort cancel on quit; orphan sweep pattern matches the adapter.
+- **Scenario 9 (adapter contract):** curl vs mock adapter — /v1/models 200,
+  chat 200 + usage, reasoning split + tool round-trip over HTTP, stream=true →
+  FEATURE_UNSUPPORTED (no fake chunks), MODEL_UNSUPPORTED envelope, status
+  mock=true / claude_code_available=false.
+- **Scenario 10 (file-poll):** round-trip vs mock session output files green;
+  non-streaming asserted; timeout/cancel/seq-validation tests green.
+- **Scenario 11 (quota):** 16 simulated-clock tests green (start/end/expire,
+  rolling window, 80/95 warnings, hard stop, crash idempotency); CLI status and
+  GUI read the same QuotaTracker.summary.
+- **Scenario 12 (error model):** every KAGGLE_* code → envelope + HTTP status
+  table test green.
+- **Scenario 13 (AUP):** start() hard-blocks unacknowledged; disclosure text
+  asserted (names AUP + external processing); acknowledgment persisted.
+- **Scenario 14 (fresh-clone audit):** parallelized subagents on a fresh clone
+  of feat/kaggle-backend (commit 26af397):
+  - Swift audit: Debug BUILD SUCCEEDED; bash -n exit 0; harness 22/22 PASS;
+    scenario-4 config diff exit 0 (byte-identical). All gates PASS.
+  - Adapter audit: py_compile exit 0; 79 unit tests OK; scenario-9 HTTP contract
+    vs mock all green (/v1/models 200, chat 200 + usage, stream=true → 400
+    FEATURE_UNSUPPORTED with no fake chunks, off-manifest → 400 MODEL_UNSUPPORTED,
+    status mock=true / claude_code_available=false); scenario-11 CLI status quota
+    identical to /kaggle/status. All steps PASS, zero failures.
+- **Unit suite:** 79 tests green (`python3 -m unittest discover -s tests/kaggle`).
 
 ## Live-Kaggle gates (blocked-on-user — operator's account required)
 
