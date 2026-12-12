@@ -4,12 +4,17 @@ A small native macOS **menu-bar app** that starts and stops the local
 `mlx_lm.server` (or the `mlx-optiq` runtime for OptiQ models, or the bundled
 `mlx_qwen4` registration for Qwen4) for any of the 84
 models in the picker, so you don't have to run `./start_server.sh` by hand. It
-lives in the menu bar, next to the clock.
+can also drive the opt-in **oMLX** and **Kaggle** backends from the same panel.
+It lives in the menu bar, next to the clock.
 
 ## What it does
 
 - **Start / Stop** the MLX-LM server (OpenAI-compatible,
   `http://127.0.0.1:8080/v1`).
+- **Pick the backend** — MLX (default), oMLX, oMLX (M5 optimized), or Kaggle
+  (experimental remote GPU). Switching re-points the OpenCode/Claude Code configs
+  to the active backend's port automatically; MLX stays the default. See
+  [Backends](#backends).
 - **Pick the model** — 84 models (the Qwen3/3.5/3.6/3.8 and Qwen4 families, Qwen2.5-Coder,
   Devstral, Gemma 4, Ministral 3, Llama 3.2, GPT-OSS, GLM-4.7, LFM2, DeepSeek-R1,
   the cybersecurity set — WhiteRabbitNeo, Foundation-Sec, CyberStrike-OffSec,
@@ -45,6 +50,52 @@ tokens):
   --chat-template-args '{"enable_thinking":false}'
 ```
 
+## Backends
+
+The **Backend** picker (segmented, above the model picker) selects one inference
+backend at a time. MLX is the default for fresh installs and upgrades; a missing
+or invalid stored preference always falls back to MLX silently.
+
+| Backend | Port | API key in client configs | What runs |
+|---|---|---|---|
+| **MLX (default)** | 8080 | no | `mlx_lm.server` locally (OptiQ / Qwen4 registrations as needed) |
+| **oMLX** | 8000 | yes (per-install key) | the oMLX runtime locally |
+| **oMLX (M5 optimized)** | 8000 | yes | oMLX with Neural-Accelerator kernels (M5 + macOS 26.2+ only) |
+| **Kaggle (experimental)** | 8001 | no | a local adapter driving a private Kaggle notebook session (free-tier GPUs) |
+
+Switching backends stops the current server (confirmed process-tree exit),
+rewrites the OpenCode + Claude Code (LiteLLM) configs to the new port/key, and
+restarts; a failed start rolls back to the previous backend.
+
+### Kaggle (experimental)
+
+Selecting **Kaggle** reveals a dedicated section (mirroring the oMLX requirements
+pattern) and swaps the model picker to the **remote manifest** — `Qwen/Qwen3-4B`,
+`Qwen/Qwen3-8B` (baseline), `Qwen/Qwen3-14B` (4-bit, dual T4). These are upstream
+Transformers repos loaded only inside Kaggle; they are never downloaded to your
+Mac and never enter the local MLX/oMLX model list.
+
+- **Install** — one-click isolated venv + pinned adapter deps (the same installer
+  as `./kaggle.sh setup`); progress streams into the panel.
+- **Connect** — paste a `KGAT…` token (stored only in the macOS Keychain,
+  `com.mlserver.kaggle`) or use **Browser login** (official Kaggle OAuth).
+- **Quota ring** — GPU time this week vs the 30 h cap (configurable), hours left,
+  80 %/95 % warnings, and a hard stop (default on) that refuses new sessions at
+  the cap. The numbers are the same ones `./kaggle.sh status` prints.
+  **Verify on Kaggle** links to the authoritative quota page.
+- **AUP/privacy gate** — a mandatory disclosure (external processing of your
+  code/prompts; Kaggle's Acceptable Use Policy prohibits server farming and
+  non-ML use) must be acknowledged before the first remote request; Start is
+  hard-blocked until then.
+- **Streaming honesty** — the verified file-poll transport is batch-only, so the
+  adapter serves non-streaming completions and the panel states that **Claude
+  Code is unavailable** on this path (OpenCode / curl / OpenAI SDK work). Nothing
+  is faked; a genuine-streaming Jupyter transport is gated on live verification.
+
+Full details, CLI commands, and the live-verification gates: the main
+[`README.md`](../README.md#kaggle-backend-experimental) and
+[`docs/Kaggle-Implementation-Research/PLAN.md`](../docs/Kaggle-Implementation-Research/PLAN.md).
+
 ## Requirements check
 
 When the panel opens it verifies **everything** the stack needs and shows a
@@ -60,6 +111,7 @@ install instruction) when it's missing:
 | **mlx-optiq** | second runtime for OptiQ (4/8-bit + MTP) models | **Install** (`pip install mlx-optiq`) — only shown for OptiQ models |
 | **tiktoken** | tokenizer library for the Qwen4 oQ-e/affine8 remote-code tokenizers | **Install** (`pip install tiktoken`) — only shown for those models |
 | **oMLX** | optional second backend (port 8000) | **Install** (Homebrew or DMG) — Qwen4 needs oMLX ≥ 0.8.5 |
+| **Kaggle adapter** | optional remote backend (port 8001) | **Install** (isolated venv) + **Connect** (Keychain auth) — only shown when Kaggle is selected |
 | **`hf` CLI** (`huggingface_hub`) | downloads models | **Install** (`pip install huggingface_hub 'brotli>=1.2.0'`) |
 | **Model files** | the weights to serve | **Download** with a live progress bar |
 | **OpenCode** | recommended agent | "How to install OpenCode" fold-out |
