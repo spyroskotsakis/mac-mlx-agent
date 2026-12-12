@@ -122,7 +122,7 @@ python3 -m py_compile <changed adapter/runtime files>
 ## Progress
 
 - [x] A — Foundation (app)
-- [ ] B — Installer
+- [x] B — Installer
 - [ ] C — Auth
 - [ ] D — Session (MCP client)
 - [ ] E — Remote runtime

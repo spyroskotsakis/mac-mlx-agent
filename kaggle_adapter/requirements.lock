@@ -1,0 +1,10 @@
+# Kaggle adapter — pinned local dependencies (brief §5.1).
+# No PyTorch / Transformers / CUDA locally: remote inference deps live only
+# inside the Kaggle notebook. websockets is intentionally absent until the
+# Jupyter transport passes live verification (L4).
+kaggle==2.2.5
+httpx==0.29.0
+jupyter_client==8.10.0
+# kaggle 2.2.5 imports six without declaring it (upstream packaging bug) —
+# pin it explicitly so the isolated venv validates.
+six==1.17.0
